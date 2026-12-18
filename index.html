@@ -48,6 +48,7 @@
   color-scheme:dark;
 }
 *,*::before,*::after{box-sizing:border-box}
+[hidden]:not([hidden=until-found i]){display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font-body);font-size:15px;line-height:1.5;
   padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:20px 56px}
 h1,h2,h3,p,figure,ol{margin:0}
@@ -561,6 +562,7 @@ function sorted(){
 function ensureSel(){
   const evs = sorted();
   if (!evs.length) { state.selId = null; return; }
+  if (state.pendingSel && evs.some(e => e.id === state.pendingSel)) { state.selId = state.pendingSel; state.pendingSel = null; }
   if (!evs.some(e => e.id === state.selId)) { const real = evs.filter(e => !isPlanned(e)); state.selId = (real.length ? real[real.length-1] : evs[0]).id; }
 }
 function photoImg(p, alt){
@@ -964,7 +966,7 @@ async function saveEvent(ev){
   ed.busy = true; $('edSave').disabled = true; setStatus('edStatus', 'Saving…', true);
   try { await state.db.doc('events/' + id).set(doc); }
   catch (err) { ed.busy = false; $('edSave').disabled = false; setStatus('edStatus', 'Could not save. Check your connection and try again.'); return; }
-  ed.busy = false; closeEditor(); select(id, {reveal:true});
+  ed.busy = false; closeEditor(); state.pendingSel = id; select(id, {reveal:true});
 }
 async function deleteEvent(){
   if (!ed.id) return;
