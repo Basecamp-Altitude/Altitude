@@ -1,0 +1,200 @@
+[
+ {
+  "id": "2017-01-s01",
+  "date": "2017-01",
+  "photos": [],
+  "reflection": "",
+  "sample": true,
+  "score": 1,
+  "story": "First role. Learning how the team really works and who to ask for what.",
+  "title": "Joined as Analyst",
+  "type": "role"
+ },
+ {
+  "id": "2017-12-s02",
+  "date": "2017-12",
+  "photos": [],
+  "reflection": "",
+  "sample": true,
+  "score": 2,
+  "story": "First full year done. The rating confirmed the work was landing.",
+  "title": "Year-end rating: Exceeds",
+  "type": "rating_up"
+ },
+ {
+  "id": "2018-07-s03",
+  "date": "2018-07",
+  "photos": [],
+  "reflection": "Clear scope and a sponsor who spoke up for me. I had shipped something visible the quarter before.",
+  "sample": true,
+  "score": 3,
+  "story": "Moved up after a year of owning a visible piece of work.",
+  "title": "Promoted to Senior Analyst",
+  "type": "promotion"
+ },
+ {
+  "id": "2019-03-s04",
+  "date": "2019-03",
+  "photos": [],
+  "reflection": "Recognition for cross-team work. I felt trusted with bigger problems.",
+  "sample": true,
+  "score": 4,
+  "story": "Nominated by my manager and confirmed by the panel.",
+  "title": "Selected for HiPo programme",
+  "type": "hipo_in"
+ },
+ {
+  "id": "2019-12-s05",
+  "date": "2019-12",
+  "photos": [],
+  "reflection": "I did not renegotiate the goals when they changed. Next time: reset expectations in writing.",
+  "sample": true,
+  "score": -2,
+  "story": "Goals changed mid-year and the rating reflected the original ones.",
+  "title": "Rating dropped one band",
+  "type": "rating_down"
+ },
+ {
+  "id": "2020-06-s06",
+  "date": "2020-06",
+  "photos": [],
+  "reflection": "",
+  "sample": true,
+  "score": -1,
+  "story": "New team, new manager, and a steep learning curve.",
+  "title": "Moved to a new team",
+  "type": "role"
+ },
+ {
+  "id": "2021-04-s07",
+  "date": "2021-04",
+  "photos": [],
+  "reflection": "No visible sponsor after the team move. The output was fine, the visibility was not.",
+  "sample": true,
+  "score": -3,
+  "story": "Not renewed at the annual review.",
+  "title": "Dropped off the HiPo list",
+  "type": "hipo_out"
+ },
+ {
+  "id": "2022-01-s08",
+  "date": "2022-01",
+  "photos": [],
+  "reflection": "",
+  "sample": true,
+  "score": 2,
+  "story": "Asked to lead a project the leadership team cared about.",
+  "title": "Led a flagship project",
+  "type": "win"
+ },
+ {
+  "id": "2023-07-s09",
+  "date": "2023-07",
+  "photos": [],
+  "reflection": "I led the team through a hard quarter before the promotion, so the case was easy to make.",
+  "sample": true,
+  "score": 4,
+  "story": "First time managing people.",
+  "title": "Promoted to Manager",
+  "type": "promotion"
+ },
+ {
+  "id": "2024-01-s10",
+  "date": "2024-01",
+  "photos": [],
+  "reflection": "Same quality of work as before, but this time people could see it.",
+  "sample": true,
+  "score": 5,
+  "story": "Back on the list after nearly three years.",
+  "title": "Re-entered the HiPo list",
+  "type": "hipo_in"
+ },
+ {
+  "id": "2025-01-s11",
+  "date": "2025-01",
+  "photos": [],
+  "reflection": "",
+  "sample": true,
+  "score": 3,
+  "story": "A new area with a bigger scope.",
+  "title": "Moved to a new function",
+  "type": "role"
+ },
+ {
+  "id": "career-2027-01-exp",
+  "date": "2027-01",
+  "reflection": "",
+  "sample": true,
+  "score": 3,
+  "story": "Example of a planned moment: any date in the future shows dashed until it arrives.",
+  "title": "Next role begins",
+  "track": "career",
+  "type": "role"
+ },
+ {
+  "id": "life-2013-07-ex1",
+  "date": "2013-07",
+  "reflection": "",
+  "sample": true,
+  "score": 3,
+  "story": "Example moment. Replace with your own.",
+  "title": "Graduated",
+  "track": "life",
+  "type": "learning"
+ },
+ {
+  "id": "life-2016-05-ex2",
+  "date": "2016-05",
+  "reflection": "",
+  "sample": true,
+  "score": 3,
+  "story": "Example moment. Replace with your own.",
+  "title": "First big trip abroad",
+  "track": "life",
+  "type": "travel"
+ },
+ {
+  "id": "life-2018-09-ex3",
+  "date": "2018-09",
+  "reflection": "",
+  "sample": true,
+  "score": 3,
+  "story": "Example moment. Replace with your own.",
+  "title": "Bought my first car",
+  "track": "life",
+  "type": "car"
+ },
+ {
+  "id": "life-2020-03-ex4",
+  "date": "2020-03",
+  "reflection": "",
+  "sample": true,
+  "score": -2,
+  "story": "Example moment. Replace with your own.",
+  "title": "Plans put on hold",
+  "track": "life",
+  "type": "setback"
+ },
+ {
+  "id": "life-2022-06-ex5",
+  "date": "2022-06",
+  "reflection": "",
+  "sample": true,
+  "score": 5,
+  "story": "Example moment. Replace with your own.",
+  "title": "Bought my first home",
+  "track": "life",
+  "type": "home"
+ },
+ {
+  "id": "life-2027-06-exp",
+  "date": "2027-06",
+  "reflection": "",
+  "sample": true,
+  "score": 3,
+  "story": "Example of a planned moment.",
+  "title": "Big trip planned",
+  "track": "life",
+  "type": "travel"
+ }
+]

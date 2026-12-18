@@ -1,0 +1,13 @@
+{
+  "name": "altitude-site",
+  "private": true,
+  "version": "0.0.0",
+  "scripts": {
+    "test": "node --test tests/store && playwright test",
+    "test:e2e": "playwright test",
+    "test:unit": "node --test tests/store"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0"
+  }
+}
