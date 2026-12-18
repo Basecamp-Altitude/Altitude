@@ -9,9 +9,9 @@ test('photos: upload, caption, lightbox, delete', async ({ page }) => {
   await page.locator('#photoFile').setInputFiles({ name: 'tiny.jpg', mimeType: 'image/jpeg', buffer: await makeJpeg(page) });
   await expect(page.locator('#collage .pt')).toHaveCount(1);
   await expect(page.locator('#photoStatus')).toContainText('Photo added');
-  // The picture really loads from /_blob/<id>.
+  // The picture really loads from the object URL the store gave for its asset id.
   const img = page.locator('#collage .pt img');
-  await expect(img).toHaveAttribute('src', /^\/_blob\//);
+  await expect(img).toHaveAttribute('src', /^blob:/);
   await expect.poll(() => img.evaluate(i => i.complete && i.naturalWidth > 0)).toBe(true);
 
   // Edit its caption.

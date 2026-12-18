@@ -377,7 +377,11 @@
     function pendingCount() { return Object.keys(S.dirty).length + Object.keys(S.up).length + Object.keys(S.rm).length; }
 
     /* status */
-    function statusCopy() { return { state: status.state, lastSyncedAt: status.lastSyncedAt, pending: status.pending, error: status.error }; }
+    // repo and tokenHint (the last 4 characters, or null) let the page say where it syncs without ever holding the token.
+    function statusCopy() {
+      return { state: status.state, lastSyncedAt: status.lastSyncedAt, pending: status.pending, error: status.error,
+        repo: cfg ? cfg.repo : defaultRepo, tokenHint: cfg ? cfg.token.slice(-4) : null };
+    }
     function setStatus(patch) {
       var next = Object.assign({}, status, patch, { pending: pendingCount(), lastSyncedAt: S.lastSyncedAt });
       if (!cfg) { next.state = 'local'; next.error = null; }

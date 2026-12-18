@@ -237,3 +237,17 @@ test('while offline, automatic retries back off instead of repeating every 2 s',
   assert.equal(gh.log.length, 0, 'no requests while the device says it is offline');
   await a.store.close();
 });
+
+test('status() names the repo and shows only the last 4 characters of the token', async () => {
+  const a = await device(fakeGitHub());
+  assert.deepEqual([a.store.sync.status().repo, a.store.sync.status().tokenHint], ['Vibe-coder-Milo/altitude-data', null]);
+  await a.store.sync.configure({ token: TOKEN });
+  const st = a.store.sync.status();
+  assert.equal(st.repo, 'Vibe-coder-Milo/altitude-data');
+  assert.equal(st.tokenHint, TOKEN.slice(-4));
+  assert.equal(st.tokenHint.length, 4);
+  assert.ok(!JSON.stringify(st).includes(TOKEN.slice(0, -1)), 'never more than the last 4 characters');
+  await a.store.sync.clear();
+  assert.equal(a.store.sync.status().tokenHint, null);
+  a.store.close();
+});

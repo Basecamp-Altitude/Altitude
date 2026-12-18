@@ -1,8 +1,9 @@
 // Playwright fixtures: install the fake store as the page's runtime BEFORE the page script runs.
 //
-// TODAY the page talks to `window.claude.use('db'|'assets'|'user'|'downloads')`.
-// This file installs a fake of that runtime on top of fake-store.js.
-// To move to `window.AltitudeStore`, see tests/README.md ("Switching the fixture").
+// The page gets its data from `window.AltitudeStore.open()` (store.js). The real store.js would overwrite the fake,
+// so the request for store.js is answered with fake-store.js plus one line that defines window.AltitudeStore.
+// A read-only "viewer" test (canEdit: false) gets a page with a `<script type="application/json" id="snapshot">`
+// element instead, which never opens the store.
 import { test as base, expect } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,72 +27,36 @@ function futureProof(events) {
 export const seedEvents = futureProof(rawSeed);
 export const defaultSeed = { events: seedEvents, photos: [], meta: {} };
 
-// Runs inside the page. Receives {seed, canEdit}. Uses createFakeStore from fake-store.js.
-function installClaudeRuntime(cfg) {
-  const store = window.createFakeStore({ seed: cfg.seed });
-  window.__store = store;
-  window.__downloads = [];
-  // Bytes of an uploaded asset, so the Node side can answer GET /_blob/<id>.
-  window.__blobBytes = async id => {
-    const b = store.assets._blob(id);
-    if (!b) return null;
-    const u8 = new Uint8Array(await b.arrayBuffer());
-    let s = '';
-    for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode.apply(null, u8.subarray(i, i + 8192));
-    return { type: b.type || 'image/jpeg', b64: btoa(s) };
-  };
-  const db = { collection: n => store.collection(n), doc: p => store.doc(p) };
-  const assets = {
-    upload: (blob, o) => store.assets.upload(blob, o),
-    delete: id => store.assets.delete(id),
-  };
-  const user = { canEdit: () => cfg.canEdit };
-  const downloads = {
-    async save(arg) {
-      const data = arg.data;
-      const rec = { filename: arg.filename };
-      if (typeof data === 'string') { rec.kind = 'string'; rec.text = data; rec.size = data.length; }
-      else {
-        rec.kind = 'blob'; rec.type = data.type; rec.size = data.size;
-        rec.head = Array.from(new Uint8Array(await data.arrayBuffer()).slice(0, 8));
-      }
-      window.__downloads.push(rec);
-    },
-  };
-  const services = { db, assets, user, downloads };
-  window.claude = {
-    use: async name => {
-      if (!(name in services)) throw new Error('unknown service ' + name);
-      return services[name];
-    },
-  };
+function snapshotTag(seed) {
+  const json = JSON.stringify({ meta: seed.meta || {}, events: seed.events || [], photos: seed.photos || [] }).replace(/</g, '\\u003c');
+  return '<script type="application/json" id="snapshot">' + json + '</script>';
+}
+
+// Code that stands in for store.js: the fake, opened with the test's seed.
+function fakeStoreScript(seed) {
+  return fakeStoreSource + '\n;(function(){ const store = window.createFakeStore({ seed: ' + JSON.stringify(seed) + ' });' +
+    ' window.__store = store; window.AltitudeStore = { open: async () => store }; })();';
 }
 
 export const test = base.extend({
   // Options (override per file with test.use({...})).
-  canEdit: [true, { option: true }],
+  canEdit: [true, { option: true }],   // false: the page is a read-only snapshot
   seed: [defaultSeed, { option: true }],   // {events, photos, meta}
   // colorScheme is a built-in Playwright option.
-
 
   page: async ({ page, canEdit, seed }, use) => {
     const problems = [];
     page.on('console', m => { if (m.type() === 'error') problems.push('console.error: ' + m.text() + ' @ ' + (m.location().url || '')); });
     page.on('pageerror', e => problems.push('pageerror: ' + e.message));
 
-    await page.addInitScript({
-      content: fakeStoreSource + '\n;(' + installClaudeRuntime.toString() + ')(' + JSON.stringify({ seed, canEdit }) + ');',
-    });
-
-    // Serve /_blob/<id> from the bytes uploaded to the fake assets service.
-    await page.route('**/_blob/*', async route => {
-      const id = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop());
-      try {
-        const r = await page.evaluate(i => window.__blobBytes(i), id);
-        if (!r) return route.fulfill({ status: 404, body: 'not found' });
-        return route.fulfill({ status: 200, contentType: r.type, body: Buffer.from(r.b64, 'base64') });
-      } catch { return route.fulfill({ status: 404, body: 'not found' }); }
-    });
+    await page.route('**/store.js', route => route.fulfill({ status: 200, contentType: 'text/javascript; charset=utf-8', body: fakeStoreScript(seed) }));
+    if (!canEdit) {
+      await page.route('**/index.html', async route => {
+        const res = await route.fetch();
+        const html = (await res.text()).replace('<script src="store.js">', () => snapshotTag(seed) + '<script src="store.js">');
+        await route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html });
+      });
+    }
     // No network: answer web fonts etc. with an empty response so they cause no console errors.
     await page.route(u => !['127.0.0.1', 'localhost'].includes(u.hostname), route => {
       const u = route.request().url();
@@ -112,8 +77,36 @@ export async function openApp(page, hash = '') {
   await expect(page.locator('#chart')).toBeVisible();
 }
 
-/** Downloads recorded by the fake `downloads.save`. */
-export const getDownloads = page => page.evaluate(() => window.__downloads);
+/**
+ * Make the page's file saving observable. On a desktop (mouse) page saveFile uses a download link: use
+ * `page.waitForEvent('download')`. For the touch path, call this first: it installs a fake
+ * navigator.share/canShare (mode 'ok' | 'abort' | 'expired' | 'unsupported') and reports the pointer as coarse.
+ */
+export async function stubShare(page, mode = 'ok') {
+  await page.evaluate(m => {
+    window.__shared = [];
+    window.__shareMode = m;
+    const real = window.matchMedia.bind(window);
+    window.matchMedia = q => (/pointer:\s*coarse/.test(q)
+      ? { matches: true, media: q, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }
+      : real(q));
+    navigator.canShare = m === 'unsupported' ? undefined : d => !!(d && d.files && d.files.length);
+    navigator.share = async d => {
+      const f = d.files[0], mode = window.__shareMode;
+      if (mode === 'abort') throw new DOMException('cancelled', 'AbortError');
+      if (mode === 'expired') throw new DOMException('no gesture', 'NotAllowedError');
+      window.__shared.push({ name: f.name, type: f.type, size: f.size, text: f.type.includes('json') ? await f.text() : null });
+    };
+  }, mode);
+}
+export const setShareMode = (page, mode) => page.evaluate(m => { window.__shareMode = m; }, mode);
+export const getShared = page => page.evaluate(() => window.__shared);
+
+/** Read a Playwright download (a saved file) as text. */
+export async function downloadText(download) {
+  const fs = await import('node:fs');
+  return fs.readFileSync(await download.path(), 'utf8');
+}
 
 /** Make the legend usable on narrow screens, where the Key panel starts closed. */
 export async function openKey(page) {

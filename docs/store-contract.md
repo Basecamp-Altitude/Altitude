@@ -3,7 +3,7 @@
 The one interface between the Altitude page (`index.html`) and wherever its data lives.
 
 - `store.js` implements it for real: a local copy on the device, synced to the private GitHub repo `Vibe-coder-Milo/altitude-data` when a token is set.
-- `tests/e2e/fake-store.js` implements it in memory for tests.
+- `tests/e2e/fake-store.js` implements it in memory for tests. `app.js` (the page script) is its only caller.
 
 The shape deliberately matches the subset of the claude.ai artifact database the page already uses, so the page changes very little when it moves over.
 
@@ -47,15 +47,18 @@ const url = await store.assets.url(id)   // object URL, cached; rejects {code:'n
 
 Upload errors use these codes: `too_large` (over 10 MB), `unsupported_type`, `quota_or_state`, `rate_limited`.
 
-## Sync (real store only; the fake has a stub)
+## Sync (the real store; the fake in tests/e2e/fake-store.js has a small stand-in)
 
 ```js
 store.sync.configure({token, repo})  // repo 'owner/name'; the token is kept on this device only
 store.sync.clear()                   // forget the token on this device
-store.sync.status()                  // {state:'local'|'idle'|'syncing'|'offline'|'error'|'auth', lastSyncedAt, pending, error}
+store.sync.status()                  // {state:'local'|'idle'|'syncing'|'offline'|'error'|'auth', lastSyncedAt, pending, error, repo, tokenHint}
+store.sync.conflicts()                // local edits that lost to a newer edit or a delete (kept on this device only)
 store.sync.onStatus(cb)              // returns unsubscribe
 await store.sync.syncNow()
 ```
+
+`repo` is `owner/name` (the configured one, or the default when there is no token). `tokenHint` is the last 4 characters of the token, or `null` when there is none. The whole token is never returned, so the page can say "Token ends in ABCD" without ever holding it. Note that listeners registered with `onStatus` are only called when `state`, `error`, `pending` or `lastSyncedAt` change, so read `status()` again after `configure()` resolves.
 
 ## Backup
 

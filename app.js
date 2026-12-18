@@ -1,0 +1,1042 @@
+if ('serviceWorker' in navigator && !navigator.webdriver && location.protocol === 'https:') addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+const NS = 'http://www.w3.org/2000/svg';
+const TYPES = {
+  promotion:{label:'Promotion',icon:'up'},
+  hipo_in:{label:'HiPo in',icon:'star'},
+  hipo_out:{label:'HiPo out',icon:'staroff'},
+  role:{label:'Role change',icon:'swap'},
+  rating_up:{label:'Rating up',icon:'trendup'},
+  rating_down:{label:'Rating down',icon:'trenddown'},
+  win:{label:'Win',icon:'trophy'},
+  setback:{label:'Setback',icon:'alert'},
+  home:{label:'Home',icon:'home'},
+  car:{label:'Car',icon:'car'},
+  family:{label:'Family',icon:'heart'},
+  travel:{label:'Travel',icon:'plane'},
+  learning:{label:'Learning',icon:'cap'},
+  milestone:{label:'Milestone',icon:'flag'}
+};
+const VIEWS = {
+  career:{label:'Career', icon:'briefcase', eyebrow:'Career journey', chart:'Career lifeline chart', ph:'Promoted to Senior Analyst',
+    order:['promotion','hipo_in','hipo_out','role','rating_up','rating_down','win','setback'],
+    chips:[['promotion','promotion','promotions','up'],['hipo_in','HiPo selection','HiPo selections','star']]},
+  life:{label:'Life', icon:'sun', eyebrow:'Life journey', chart:'Life lifeline chart', ph:'Bought our first home',
+    order:['home','car','family','travel','learning','milestone','win','setback'],
+    chips:[['home','home','homes','home'],['car','car','cars','car'],['travel','trip','trips','plane']]},
+  both:{label:'Both', icon:'layers', eyebrow:'Career and life together', chart:'Career and life lifeline chart', ph:'', order:[], chips:[]}
+};
+const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
+const isPlanned = e => e.date > today();
+const inView = e => state.view === 'both' || e.track === state.view;
+const reflectLabel = s => s >= 3 ? 'What made it a high' : s <= -3 ? 'What made it a low' : 'What stood out';
+const viewFromHash = () => { const k = (location.hash || '').replace('#',''); return VIEWS[k] ? k : null; };
+function startView(){ let v = viewFromHash(); if (!v) { try { v = localStorage.getItem('journeyView'); } catch (e) {} } return VIEWS[v] ? v : 'career'; }
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const WORDS = {'5':'Career best','4':'Big high','3':'A real high','2':'Good','1':'Slightly up','0':'Neutral','-1':'Slightly down','-2':'A low','-3':'Hard','-4':'Very hard','-5':'Toughest'};
+
+const state = {view:'career', filter:null, snapshot:false, sync:null, events:[], photos:[], meta:{}, selId:null, canEdit:false, db:null, assets:null, loaded:false, error:null, xmap:{}};
+const $ = id => document.getElementById(id);
+const reduce = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function h(tag, attrs, ...kids){
+  const el = document.createElement(tag);
+  if (attrs) for (const [k,v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+function icon(name, size){
+  const s = document.createElementNS(NS,'svg');
+  s.setAttribute('viewBox','0 0 24 24'); s.setAttribute('width',size||18); s.setAttribute('height',size||18); s.setAttribute('aria-hidden','true');
+  const u = document.createElementNS(NS,'use'); u.setAttribute('href','#i-'+name); s.append(u);
+  return s;
+}
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const parse = d => { const m = /^(\d{4})-(\d{2})$/.exec(d || ''); return m ? {y:+m[1], m:+m[2]} : null; };
+const tOf = d => { const p = parse(d); return p ? p.y + (p.m-1)/12 : 0; };
+const fmtDate = d => { const p = parse(d); return p ? MONTHS[p.m-1] + ' ' + p.y : ''; };
+const fmtScore = s => (s > 0 ? '+' : s < 0 ? '−' : '') + Math.abs(s);
+const dirOf = s => s > 0 ? 'pos' : s < 0 ? 'neg' : 'flat';
+/* Photo pictures: p.data is used as it is; a photo with an assetId asks the store for an object URL.
+   Resolved URLs are remembered, so a re-render shows the picture at once and asks for nothing again. */
+const photoUrls = new Map(), photoPending = new Map(), photoFailed = new Map();
+const PHOTO_RETRY_MS = 20000;
+const cachedSrc = p => p.data || (p.assetId ? photoUrls.get(p.assetId) || '' : '');
+function photoSrcAsync(p){
+  if (p.data) return Promise.resolve(p.data);
+  const id = p.assetId;
+  if (!id || !state.assets) return Promise.reject(new Error('nophoto'));
+  if (photoUrls.has(id)) return Promise.resolve(photoUrls.get(id));
+  const failedAt = photoFailed.get(id);
+  if (failedAt && Date.now() - failedAt < PHOTO_RETRY_MS) return Promise.reject(new Error('unavailable'));
+  if (!photoPending.has(id)) {
+    const pr = Promise.resolve().then(() => state.assets.url(id)).then(u => { photoUrls.set(id, u); photoFailed.delete(id); return u; }, e => { photoFailed.set(id, Date.now()); throw e; });
+    const done = () => photoPending.delete(id);
+    pr.then(done, done);
+    photoPending.set(id, pr);
+  }
+  return photoPending.get(id);
+}
+function forgetPhotoUrl(id){ photoUrls.delete(id); photoPending.delete(id); photoFailed.delete(id); }
+const SIZES = ['auto','large','wide','tall','small'];
+
+function norm(id, d){
+  d = d || {};
+  let s = Math.round(Number(d.score)); if (!isFinite(s)) s = 0; s = Math.max(-5, Math.min(5, s));
+  return {id, track:d.track === 'life' ? 'life' : 'career', date:d.date || '', type:TYPES[d.type] ? d.type : 'win', title:String(d.title || 'Untitled moment'), score:s,
+    story:d.story || '', reflection:d.reflection || '', lesson:d.lesson || '', people:d.people || '', sample:!!d.sample, createdAt:d.createdAt || 0};
+}
+function normPhoto(id, d){
+  d = d || {}; const o = Number(d.order);
+  return {id, assetId:d.assetId || '', data:d.data || '', caption:String(d.caption || ''), when:String(d.when || ''),
+    track:d.track === 'life' ? 'life' : 'career', size:SIZES.indexOf(d.size) >= 0 ? d.size : 'auto', order:isFinite(o) ? o : 0, createdAt:d.createdAt || 0};
+}
+function sortedPhotos(){
+  return state.photos.filter(p => (state.view === 'both' || p.track === state.view) && (p.assetId || p.data)).sort((a,b) => a.order - b.order || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+}
+function sorted(){
+  return state.events.filter(e => inView(e) && parse(e.date)).slice().sort((a,b) => tOf(a.date)-tOf(b.date) || a.createdAt-b.createdAt || a.id.localeCompare(b.id));
+}
+function ensureSel(){
+  const evs = sorted();
+  if (!evs.length) { state.selId = null; return; }
+  if (state.pendingSel && evs.some(e => e.id === state.pendingSel)) { state.selId = state.pendingSel; state.pendingSel = null; }
+  if (!evs.some(e => e.id === state.selId)) { const real = evs.filter(e => !isPlanned(e)); state.selId = (real.length ? real[real.length-1] : evs[0]).id; }
+}
+const photoMissing = () => h('span', {class:'ph-miss'}, 'Photo unavailable');
+function photoImg(p, alt){
+  const img = h('img', {loading:'lazy', decoding:'async'});
+  img.addEventListener('error', () => {
+    if (p.assetId && img.getAttribute('src') === photoUrls.get(p.assetId)) { photoUrls.delete(p.assetId); photoFailed.set(p.assetId, Date.now()); }
+    img.replaceWith(photoMissing());
+  });
+  const show = u => { img.alt = alt || ''; img.src = u; };
+  const now = cachedSrc(p);
+  if (now) show(now); else photoSrcAsync(p).then(show, () => img.replaceWith(photoMissing()));
+  return img;
+}
+
+/* ---------- views ---------- */
+function renderTabs(){
+  const box = $('tabs'); box.replaceChildren();
+  Object.keys(VIEWS).forEach(k => box.append(h('button', {class:'tab', type:'button', role:'tab', id:'tab-' + k, 'aria-selected':String(k === state.view), tabindex:k === state.view ? '0' : '-1', onclick:() => setView(k)}, icon(VIEWS[k].icon, 18), VIEWS[k].label)));
+}
+function setView(k, fromHash){
+  if (!VIEWS[k] || k === state.view) return;
+  state.view = k; state.filter = null; confirmClear = false;
+  try { localStorage.setItem('journeyView', k); } catch (e) {}
+  if (!fromHash) { try { history.replaceState(null, '', '#' + k); } catch (e) { try { location.hash = k; } catch (e2) {} } }
+  renderAll(); centerOn(state.selId, 'auto');
+}
+
+/* ---------- header, banner, legend ---------- */
+function renderHead(){
+  const m = state.meta || {}, V = VIEWS[state.view], evs = sorted();
+  $('title').textContent = m.title || 'My journey';
+  $('eyebrow').textContent = state.view === 'both' ? V.eyebrow : evs.length ? V.label + ' since ' + parse(evs[0].date).y : V.eyebrow;
+  $('chartH').textContent = V.chart;
+  const sub = $('subtitle'); sub.textContent = m.subtitle || ''; sub.hidden = !m.subtitle;
+  $('btnAdd').hidden = !state.canEdit; $('btnMeta').hidden = !state.canEdit;
+  $('btnSettings').hidden = !state.db; renderSyncChip();
+  const box = $('summary'); box.replaceChildren();
+  if (!state.loaded || !evs.length) { box.hidden = true; return; }
+  box.hidden = false;
+  const chip = (cls, ic, txt) => h('span', {class:'chip' + (cls ? ' ' + cls : '')}, ic ? icon(ic, 16) : null, txt);
+  const count = t => evs.filter(e => e.type === t).length;
+  if (state.view === 'both') {
+    const nc = evs.filter(e => e.track === 'career').length;
+    box.append(chip('', 'briefcase', nc + ' career'), chip('', 'sun', (evs.length - nc) + ' life'));
+  } else {
+    box.append(chip('', null, evs.length + (evs.length === 1 ? ' moment' : ' moments')));
+    V.chips.forEach(([t, one, many, ic]) => { const n = count(t); if (n) box.append(chip('', ic, n + ' ' + (n === 1 ? one : many))); });
+  }
+  const real = evs.filter(e => !isPlanned(e)), np = evs.length - real.length;
+  if (np) box.append(chip('', 'flag', np + ' planned'));
+  if (real.length) {
+    let hi = real[0], lo = real[0];
+    real.forEach(e => { if (e.score > hi.score) hi = e; if (e.score < lo.score) lo = e; });
+    if (hi.score > 0) box.append(chip('up', 'trendup', 'High point ' + fmtDate(hi.date)));
+    if (lo.score < 0) box.append(chip('dn', 'trenddown', 'Low point ' + fmtDate(lo.date)));
+  }
+}
+let confirmClear = false;
+function renderBanner(){
+  const b = $('banner'), has = state.events.some(e => e.sample && inView(e));
+  b.hidden = !has; if (!has) return;
+  b.replaceChildren(
+    h('span', null, state.canEdit ? 'These are example moments. Add your own with “Add a moment”.' : 'These are example moments.'),
+    state.canEdit ? h('button', {class:'btn small', type:'button', onclick:clearExamples}, confirmClear ? 'Tap again to remove all examples' : 'Remove examples') : null
+  );
+}
+async function clearExamples(){
+  if (!confirmClear) { confirmClear = true; renderBanner(); setTimeout(() => { confirmClear = false; renderBanner(); }, 4000); return; }
+  confirmClear = false;
+  for (const e of state.events.filter(e => e.sample && inView(e))) { try { await state.db.doc('events/' + e.id).delete(); } catch (err) {} }
+  renderBanner();
+}
+function setFilter(k){ state.filter = (k && state.filter !== k) ? k : null; renderLegend(); renderChart(); renderList(); }
+function renderLegend(){
+  const box = $('legend'); box.replaceChildren();
+  const sep = () => h('span', {class:'lg-sep'});
+  if (state.view === 'both') {
+    box.append(h('span', {class:'lg'}, h('span', {class:'dot-key c'}), 'Career line'), h('span', {class:'lg'}, h('span', {class:'dot-key l'}), 'Life line'), sep(), h('span', {class:'lg'}, 'Dashed means planned. Tap an icon to read it.'));
+    $('keyLbl').textContent = 'Key';
+    return;
+  }
+  VIEWS[state.view].order.forEach(k => box.append(h('button', {class:'lg', type:'button', 'aria-pressed':String(state.filter === k), title:'Show only ' + TYPES[k].label.toLowerCase() + ' moments', onclick:() => setFilter(k)},
+    h('span', {class:'lg-ico'}, icon(TYPES[k].icon, 15)), TYPES[k].label)));
+  box.append(sep(), h('span', {class:'lg'}, h('span', {class:'dot-key up'}), 'Blue is a high'), h('span', {class:'lg'}, h('span', {class:'dot-key dn'}), 'Orange is a low'));
+  if (state.view === 'career') box.append(h('span', {class:'lg'}, h('span', {class:'dot-key hp'}), 'Purple band: on the HiPo list'));
+  if (state.events.some(e => inView(e) && isPlanned(e))) box.append(h('span', {class:'lg'}, 'Dashed: planned'));
+  if (state.filter) box.append(h('button', {class:'lg clear', type:'button', onclick:() => setFilter(null)}, icon('x', 14), 'Show all'));
+  $('keyLbl').textContent = state.filter ? 'Key · ' + TYPES[state.filter].label + ' only' : 'Key';
+}
+
+/* ---------- chart ---------- */
+const overlap = (a,b,m) => a.x1 < b.x2 + m && a.x2 + m > b.x1 && a.y1 < b.y2 + m && a.y2 + m > b.y1;
+function segPath(pts, a, b){
+  let d = '';
+  for (let i = a + 1; i <= b; i++) { const [xa,ya] = pts[i-1], [xb,yb] = pts[i], xm = (xa + xb)/2; d += ` C${xm} ${ya} ${xm} ${yb} ${xb} ${yb}`; }
+  return d;
+}
+function placeLabels(list, pos, obst, W, H){
+  const placed = [];
+  list.forEach(e => {
+    const t = e.title.length > 26 ? e.title.slice(0,25) + '…' : e.title;
+    const w = t.length*6.9 + 8, {x, y} = pos[e.id], up = e.score >= 0;
+    let done = false;
+    for (let tier = 0; tier < 4 && !done; tier++) {
+      for (const al of ['c','l','r']) {
+        let left = al === 'c' ? x - w/2 : al === 'l' ? x - 10 : x - w + 10;
+        left = Math.min(Math.max(left, 6), W - 6 - w);
+        const yb = up ? y - 32 - tier*18 : y + 46 + tier*18;
+        const r = {x1:left, x2:left+w, y1:yb-13, y2:yb+4};
+        if (r.y1 < 4 || r.y2 > H - 24) continue;
+        if (obst.some(q => q.id !== e.id && overlap(r, q, 2)) || placed.some(q => overlap(r, q.r, 3))) continue;
+        placed.push({r, t, id:e.id, x:left+3, y:yb, tier, up, px:x, py:y, left, w}); done = true; break;
+      }
+    }
+    if (!done) {
+      for (const side of [1, -1]) {
+        const left = side > 0 ? x + 26 : x - 26 - w, yb = y + 4;
+        const r = {x1:left, x2:left+w, y1:yb-13, y2:yb+4};
+        if (left < 6 || left + w > W - 6) continue;
+        if (obst.some(q => q.id !== e.id && overlap(r, q, 2)) || placed.some(q => overlap(r, q.r, 3))) continue;
+        placed.push({r, t, id:e.id, x:left+3, y:yb, tier:0, up, px:x, py:y, left, w}); break;
+      }
+    }
+  });
+  return placed;
+}
+function emptyChart(){
+  const box = h('div', {class:'empty'});
+  box.innerHTML = '<svg class="ghost" viewBox="0 0 420 150" aria-hidden="true"><path d="M10 100 C80 100 90 40 160 40 S230 120 290 110 S370 50 410 50"/><circle cx="160" cy="40" r="14"/><circle cx="290" cy="110" r="14"/></svg>';
+  box.append(h('p', null, h('strong', null, 'No moments here yet.'), ' ', state.canEdit ? 'Place your first icon on the line.' : 'Nothing has been added yet.'));
+  if (state.canEdit) box.append(h('button', {class:'btn primary', type:'button', onclick:() => openEditor(null)}, icon('plus', 18), 'Add your first moment'));
+  return box;
+}
+function renderChart(){
+  const el = $('chart'), evs = sorted(), hint = $('chartHint');
+  hint.hidden = true;
+  if (!state.loaded) { el.replaceChildren(h('div', {class:'empty'}, 'Loading your journey…')); return; }
+  if (state.error) { el.replaceChildren(h('div', {class:'empty'}, h('strong', null, 'The journey could not be loaded.'), ' Reload the page to try again.')); return; }
+  if (!evs.length) { el.replaceChildren(emptyChart()); return; }
+  const both = state.view === 'both';
+  const padL = 92, padR = 40, H = 490, y0 = 245, K = 32;
+  const nd = new Date(), nowT = nd.getFullYear() + nd.getMonth()/12 + (nd.getDate()-1)/365;
+  const minT = tOf(evs[0].date), maxT = Math.max.apply(null, evs.map(e => tOf(e.date)));
+  const start = Math.floor(minT), end = Math.max(Math.ceil(Math.max(nowT, maxT) + 0.001), start + 2);
+  const years = end - start;
+  const cw = $('chartScroll').clientWidth || 960;
+  const ppy = Math.max(56, Math.floor((cw - padL - padR) / years));
+  const X = t => padL + (t - start)*ppy, Y = s => y0 - s*K;
+
+  const groups = both ? [evs.filter(e => e.track === 'career'), evs.filter(e => e.track === 'life')].filter(g => g.length) : [evs];
+  const gap = both ? 26 : 42, pos = {};
+  state.xmap = {};
+  groups.forEach(g => { let px = -1e9; g.forEach(e => { let x = X(tOf(e.date)); if (x - px < gap) x = px + gap; px = x; pos[e.id] = {x, y:Y(e.score)}; state.xmap[e.id] = x; }); });
+  const W = Math.max(padL + years*ppy + padR, Math.max.apply(null, Object.keys(pos).map(k => pos[k].x)) + padR);
+  const xT = X(nowT);
+
+  let areaSvg = '', curveSvg = '', extSvg = '';
+  groups.forEach(g => {
+    const pts = g.map(e => [pos[e.id].x, pos[e.id].y]);
+    const k = g.filter(e => !isPlanned(e)).length, cls = both ? (g[0].track === 'life' ? ' curve-l' : ' curve-c') : '';
+    if (k >= 1) {
+      const seg = segPath(pts, 0, k-1);
+      curveSvg += `<path class="curve${cls}" d="M${pts[0][0]} ${pts[0][1]}${seg}"/>`;
+      if (!both) {
+        const area = `M${pts[0][0]} ${y0} L${pts[0][0]} ${pts[0][1]}${seg} L${pts[k-1][0]} ${y0} Z`;
+        areaSvg += `<path class="area-up" d="${area}" clip-path="url(#clUp)"/><path class="area-dn" d="${area}" clip-path="url(#clDn)"/>`;
+      }
+    }
+    if (k < g.length) { const a = Math.max(k-1, 0); curveSvg += `<path class="curve-plan${cls}" d="M${pts[a][0]} ${pts[a][1]}${segPath(pts, a, g.length-1)}"/>`; }
+    else { const last = pts[pts.length-1]; if (xT > last[0] + 4) extSvg += `<path class="curve-ext" d="M${last[0]} ${last[1]} H${xT}"/>`; }
+  });
+
+  let bands = '', grid = '', axis = '', hip = '';
+  for (let i = 0; i < years; i += 2) bands += `<rect class="band" x="${X(start+i)}" y="34" width="${ppy}" height="${H-64}"/>`;
+  [5,2.5,0,-2.5,-5].forEach(s => { grid += `<line class="gl${s===0?' zero':''}" x1="${padL}" x2="${W-padR+16}" y1="${Y(s)}" y2="${Y(s)}"/>`; });
+  [[5,'Best','+5'],[0,'Steady','0'],[-5,'Toughest','−5']].forEach(([s,w,n]) => {
+    axis += `<text class="ax" x="${padL-12}" y="${Y(s)+4}" text-anchor="end">${w} <tspan>${n}</tspan></text>`;
+  });
+  for (let i = 0; i <= years; i++) axis += `<text class="ax" x="${X(start+i)}" y="${H-10}" text-anchor="middle">${start+i}</text>`;
+  const today = `<line class="today" x1="${xT}" x2="${xT}" y1="34" y2="${H-30}"/><text class="ax" x="${xT}" y="26" text-anchor="middle">Today</text>`;
+
+  const hipoBoxes = [];
+  if (state.view === 'career') {
+    let open = null; const spans = [];
+    evs.forEach(e => {
+      if (e.type === 'hipo_in' && !open) open = e;
+      else if (e.type === 'hipo_out' && open) { spans.push([pos[open.id].x, pos[e.id].x]); open = null; }
+    });
+    if (open) spans.push([pos[open.id].x, Math.max(xT, pos[open.id].x + 40)]);
+    spans.forEach(([a,b]) => {
+      hip += `<rect class="hipo-band" x="${a}" y="34" width="${Math.max(b-a,6)}" height="${H-64}"/><line class="hipo-edge" x1="${a}" x2="${a}" y1="34" y2="${H-30}"/>` +
+        (b - a > 40 ? `<text class="hipo-lbl" x="${a+8}" y="50">${b - a > 140 ? 'ON THE HIPO LIST' : 'HIPO'}</text>` : '');
+      if (b - a > 40) hipoBoxes.push({id:'hipo', x1:a+4, x2:a+8+(b - a > 140 ? 125 : 40), y1:36, y2:56});
+    });
+  }
+
+  const R = both ? 14 : 16, ICO = both ? 16 : 20;
+  const obst = Object.keys(pos).map(id => ({id, x1:pos[id].x-22, x2:pos[id].x+22, y1:pos[id].y-22, y2:pos[id].y+22}));
+  hipoBoxes.forEach(q => obst.push(q));
+  const dimOf = e => !!state.filter && e.type !== state.filter;
+  const placed = placeLabels(both ? evs.filter(e => e.id === state.selId) : evs, pos, obst, W, H);
+  const evById = {}; evs.forEach(e => evById[e.id] = e);
+  const leaders = placed.filter(l => l.tier >= 1).map(l => {
+    const lx = Math.min(Math.max(l.px, l.left + 4), l.left + l.w - 4);
+    return l.up ? `<line class="lead" x1="${lx}" x2="${lx}" y1="${l.py-24}" y2="${l.r.y2}"/>` : `<line class="lead" x1="${lx}" x2="${lx}" y1="${l.py+24}" y2="${l.r.y1}"/>`;
+  }).join('');
+  const lbls = placed.map(l => `<text class="lbl${l.id === state.selId ? ' sel' : ''}${dimOf(evById[l.id]) ? ' dim' : ''}" x="${l.x}" y="${l.y}">${esc(l.t)}</text>`).join('');
+  const sp = pos[state.selId];
+  const guide = sp ? `<line class="guide" x1="${sp.x}" x2="${sp.x}" y1="${sp.y + R + 10}" y2="${H-30}"/>` : '';
+
+  const ordered = evs.filter(e => e.id !== state.selId).concat(evs.filter(e => e.id === state.selId));
+  const mk = ordered.map(e => {
+    const {x, y} = pos[e.id], sel = e.id === state.selId, t = TYPES[e.type] || TYPES.win, plan = isPlanned(e);
+    const cls = `mk ${both ? (e.track === 'life' ? 'bl' : 'bc') : dirOf(e.score)}${plan ? ' plan' : ''}${sel ? ' sel' : ''}${dimOf(e) ? ' dim' : ''}`;
+    const name = `${e.title}, ${both ? VIEWS[e.track].label + ', ' : ''}${fmtDate(e.date)}${plan ? ', planned' : ''}, ${fmtScore(e.score)}`;
+    return `<g class="${cls}" data-id="${esc(e.id)}" tabindex="0" role="button" aria-label="${esc(name)}"><title>${esc(e.title)} · ${fmtDate(e.date)}</title><circle cx="${x}" cy="${y}" r="24" fill="transparent"/>${sel?`<circle class="halo" cx="${x}" cy="${y}" r="${R+8}"/>`:''}<circle class="ring" cx="${x}" cy="${y}" r="${R+3}"/><circle class="dot" cx="${x}" cy="${y}" r="${R}"/><use class="ico" href="#i-${t.icon}" x="${x-ICO/2}" y="${y-ICO/2}" width="${ICO}" height="${ICO}"/></g>`;
+  }).join('');
+
+  el.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-label="${VIEWS[state.view].chart}. Each icon is a moment. Activate one to read its story."><defs><clipPath id="clUp"><rect x="0" y="0" width="${W}" height="${y0}"/></clipPath><clipPath id="clDn"><rect x="0" y="${y0}" width="${W}" height="${H-y0}"/></clipPath></defs>${bands}${grid}${hip}${axis}${areaSvg}${today}${guide}${extSvg}${curveSvg}${leaders}${lbls}${mk}</svg>`;
+  hint.hidden = !(W > cw + 4);
+}
+function centerOn(id, behavior){
+  const sc = $('chartScroll'), x = state.xmap[id];
+  if (x == null) return;
+  sc.scrollTo({left:Math.max(0, x - sc.clientWidth/2), behavior: behavior || (reduce() ? 'auto' : 'smooth')});
+}
+function select(id, opts){
+  state.selId = id; ensureSel();
+  renderChart(); renderDetail(); renderList();
+  if (!opts || opts.center !== false) centerOn(state.selId);
+  if (opts && opts.reveal) {
+    const d = $('detail'), r = d.getBoundingClientRect();
+    if (r.top > window.innerHeight * 0.55) d.scrollIntoView({behavior: reduce() ? 'auto' : 'smooth', block:'start'});
+  }
+}
+
+/* ---------- detail, list, album ---------- */
+function renderDetail(){
+  const box = $('detail'), evs = sorted();
+  box.replaceChildren();
+  if (!state.loaded || !evs.length) { box.hidden = true; return; }
+  box.hidden = false;
+  let idx = evs.findIndex(e => e.id === state.selId); if (idx < 0) idx = 0;
+  const e = evs[idx], t = TYPES[e.type] || TYPES.win, dir = dirOf(e.score), plan = isPlanned(e);
+  const kicker = (state.view === 'both' ? VIEWS[e.track].label + ' · ' : '') + t.label + ' · ' + fmtDate(e.date) + (plan ? ' · Planned' : '');
+  const head = h('div', {class:'d-head'},
+    h('div', {class:'d-badge ' + dir}, icon(t.icon, 28)),
+    h('div', {class:'d-meta'}, h('div', {class:'d-kicker'}, kicker), h('h2', {class:'d-title'}, e.title)),
+    h('span', {class:'pill ' + dir}, (plan ? 'Expected ' : '') + fmtScore(e.score) + ' · ' + WORDS[String(e.score)]),
+    state.canEdit ? h('button', {class:'btn small', type:'button', onclick:() => openEditor(e.id)}, icon('edit',16), 'Edit') : null
+  );
+  const blocks = [];
+  if (e.story) blocks.push(h('p', {class:'story'}, e.story));
+  else if (!e.reflection && !e.lesson) blocks.push(h('p', {class:'muted'}, state.canEdit ? 'No story yet. Tap Edit to write what happened.' : 'No story added yet.'));
+  if (e.reflection) blocks.push(h('div', {class:'reflect'}, h('h3', null, reflectLabel(e.score)), h('p', null, e.reflection)));
+  if (e.lesson) blocks.push(h('div', {class:'reflect'}, h('h3', null, 'What I learned'), h('p', null, e.lesson)));
+  if (e.people) blocks.push(h('div', {class:'people'}, h('span', {class:'ppl-l'}, 'With'), e.people.split(/\s*,\s*/).filter(Boolean).map(n => h('span', {class:'tag'}, n))));
+  const body = h('div', {class:'d-body'}, h('div', {class:'d-text'}, blocks));
+
+  const prev = evs[idx-1], next = evs[idx+1];
+  const nb = (ev, dirName) => h('button', {class:'nav-btn', type:'button', onclick:() => select(ev.id, {reveal:false})},
+    dirName === 'prev' ? icon('arrowl', 18) : null,
+    h('span', {class:'t'}, h('small', null, (dirName === 'prev' ? 'Earlier · ' : 'Next · ') + fmtDate(ev.date)), h('b', null, ev.title)),
+    dirName === 'next' ? icon('arrowr', 18) : null);
+  const nav = h('div', {class:'d-nav'}, prev ? nb(prev,'prev') : h('span'), h('span', {class:'count'}, `${idx+1} of ${evs.length}`), next ? nb(next,'next') : h('span'));
+  box.append(head, body, nav);
+}
+function renderList(){
+  const ol = $('list'), all = sorted(), evs = all.filter(e => !state.filter || e.type === state.filter), both = state.view === 'both';
+  ol.replaceChildren();
+  $('listSec').hidden = !state.loaded || !all.length;
+  $('listH').textContent = state.filter ? TYPES[state.filter].label + ' moments' : 'All moments';
+  if (!evs.length) ol.append(h('li', {class:'muted'}, 'No moments of this type yet.'));
+  evs.forEach(e => {
+    const t = TYPES[e.type] || TYPES.win, dir = dirOf(e.score);
+    ol.append(h('li', null, h('button', {class:'row', type:'button', 'aria-current': e.id === state.selId ? 'true' : null, onclick:() => select(e.id, {reveal:true})},
+      h('span', {class:'mini ' + dir}, icon(t.icon, 16)),
+      h('span', {class:'when'}, fmtDate(e.date)),
+      h('span', {class:'what'}, h('span', {'data-when':fmtDate(e.date)}, e.title),
+        both ? h('b', {class:'trk ' + (e.track === 'life' ? 'l' : 'c')}, VIEWS[e.track].label) : null,
+        isPlanned(e) ? h('b', {class:'trk p'}, 'Planned') : null),
+      h('span', {class:'pill ' + dir}, fmtScore(e.score)))));
+  });
+}
+function renderPhotos(){
+  const sec = $('photoSec'), box = $('collage'), list = sortedPhotos();
+  const canAdd = state.canEdit && !!state.assets && !!state.db && state.view !== 'both';
+  sec.hidden = !state.loaded || !!state.error || (!list.length && !canAdd);
+  $('photoActions').hidden = !canAdd;
+  $('photoNote').textContent = state.view === 'both' && state.canEdit ? 'Showing photos from both journeys. Switch to Career or Life to add new ones.' : !list.length ? '' : state.canEdit ? 'Tap a photo to see it larger. Tap the pencil to write or change its caption.' : 'Tap a photo to see it larger.';
+  box.replaceChildren();
+  if (sec.hidden) return;
+  if (!list.length) {
+    box.append(h('div', {class:'collage-empty'},
+      h('p', null, 'No photos yet. Drop photos here, or choose them from your device. You write the caption for each one.'),
+      h('button', {class:'btn primary', type:'button', onclick:() => $('photoFile').click()}, icon('camera', 18), 'Add photos')));
+    return;
+  }
+  const items = list.map(p => ({p, id:p.id, when:p.when, cap:p.caption}));
+  const grid = h('div', {class:'collage'});
+  list.forEach((p, i) => {
+    const size = p.size === 'auto' ? (i % 7 === 0 ? 'large' : i % 7 === 3 ? 'tall' : i % 7 === 5 ? 'wide' : 'small') : p.size;
+    const hasCap = p.when || p.caption;
+    const cap = hasCap
+      ? h('span', {class:'pt-cap'}, p.when ? h('span', {class:'pt-when'}, p.when) : null, p.caption ? h('span', {class:'pt-text'}, p.caption) : null)
+      : (state.canEdit ? h('span', {class:'pt-cap'}, h('span', {class:'pt-text pt-hint'}, 'Add a caption')) : null);
+    grid.append(h('div', {class:'pt ' + size},
+      h('button', {class:'pt-main', type:'button', 'aria-label':(p.caption || 'Photo ' + (i+1)) + ', open larger', onclick:() => openLightbox(items, i)}, photoImg(p, p.caption || ''), cap),
+      state.canEdit ? h('button', {class:'pt-edit', type:'button', 'aria-label':'Edit caption for photo ' + (i+1), onclick:() => openPhotoEditor(p.id)}, icon('edit', 18)) : null));
+  });
+  box.append(grid);
+}
+function renderAll(){ pendingSave = null; ensureSel(); renderTabs(); renderHead(); renderLegend(); renderBanner(); renderChart(); renderDetail(); renderList(); renderPhotos(); }
+
+/* ---------- lightbox ---------- */
+const lb = {items:[], i:0, from:null, seq:0};
+function openLightbox(items, i){ lb.items = items; lb.i = i; lb.from = document.activeElement; $('lb').hidden = false; showLb(); $('lbClose').focus(); }
+function showLb(){
+  const it = lb.items[lb.i];
+  const img = $('lbImg'), my = ++lb.seq, now = cachedSrc(it.p);
+  img.alt = it.cap || 'Photo'; $('lbMiss').hidden = true;
+  if (now) { img.hidden = false; img.src = now; }
+  else {
+    img.hidden = true; img.removeAttribute('src');
+    photoSrcAsync(it.p).then(u => { if (my === lb.seq) { img.hidden = false; img.src = u; } }, () => { if (my === lb.seq) $('lbMiss').hidden = false; });
+  }
+  const parts = [it.when, it.cap].filter(Boolean);
+  parts.push((lb.i+1) + ' of ' + lb.items.length);
+  $('lbCap').textContent = parts.join(' · ');
+  const many = lb.items.length > 1; $('lbPrev').hidden = !many; $('lbNext').hidden = !many;
+  $('lbEdit').hidden = !(state.canEdit && it.id);
+}
+function closeLightbox(){ lb.seq++; $('lb').hidden = true; $('lbImg').removeAttribute('src'); if (lb.from && lb.from.focus) lb.from.focus(); }
+function stepLb(d){ lb.i = (lb.i + d + lb.items.length) % lb.items.length; showLb(); }
+
+/* ---------- editing ---------- */
+async function shrink(file, max){
+  let bmp;
+  try { bmp = await createImageBitmap(file, {imageOrientation:'from-image'}); } catch (e) { bmp = await createImageBitmap(file); }
+  const s = Math.min(1, (max || 1600) / Math.max(bmp.width, bmp.height));
+  const w = Math.max(1, Math.round(bmp.width*s)), hh = Math.max(1, Math.round(bmp.height*s));
+  const c = document.createElement('canvas'); c.width = w; c.height = hh;
+  c.getContext('2d').drawImage(bmp, 0, 0, w, hh);
+  return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('encode')), 'image/jpeg', 0.86));
+}
+function uploadMsg(err){
+  const c = err && err.code;
+  if (c === 'too_large') return 'That photo is too large.';
+  if (c === 'quota_or_state') return 'Photo storage for this journey is full.';
+  if (c === 'rate_limited') return 'Too many uploads at once. Wait a moment and try again.';
+  if (c === 'unsupported_type') return 'That file type is not supported. Use a JPEG, PNG or WebP photo.';
+  return 'That photo could not be uploaded.';
+}
+const ed = {id:null, track:'career', busy:false, confirmDel:false, from:null};
+function setStatus(id, msg, ok){ const s = $(id); s.textContent = msg || ''; s.className = 'status' + (ok ? ' ok' : ''); }
+function buildMonths(){
+  const sel = $('edMonth'); sel.replaceChildren();
+  MONTHS.forEach((m,i) => sel.append(h('option', {value:String(i+1)}, m)));
+}
+function buildTypeGrid(track, keep){
+  const g = $('edTypes'); g.replaceChildren();
+  const order = VIEWS[track].order;
+  order.forEach(k => g.append(h('div', null, h('input', {type:'radio', class:'sr', name:'etype', id:'et-' + k, value:k}),
+    h('label', {class:'tt', for:'et-' + k}, icon(TYPES[k].icon, 22), TYPES[k].label))));
+  $('et-' + (order.indexOf(keep) >= 0 ? keep : order[0])).checked = true;
+  $('edName').placeholder = VIEWS[track].ph;
+}
+function updateFuture(){
+  const y = parseInt($('edYear').value, 10), m = String(+$('edMonth').value).padStart(2, '0');
+  $('edFuture').textContent = (y >= 1970 && y <= 2100 && (y + '-' + m) > today()) ? 'That date is in the future, so this will show as planned.' : '';
+}
+function updateScoreOut(){
+  const v = +$('edScore').value;
+  $('edScoreOut').textContent = fmtScore(v) + ' · ' + WORDS[String(v)];
+  $('edReflectLbl').textContent = reflectLabel(v) + '?';
+}
+function openEditor(id){
+  const e = id ? state.events.find(x => x.id === id) : null;
+  ed.id = id || null; ed.track = e ? e.track : (state.view === 'both' ? 'career' : state.view);
+  ed.confirmDel = false; ed.busy = false; ed.from = document.activeElement;
+  const now = new Date(), p = (e && parse(e.date)) || {y:now.getFullYear(), m:now.getMonth()+1};
+  $('edHead').textContent = e ? 'Edit moment' : 'Add a moment';
+  $('edTrackField').hidden = !(state.view === 'both' && !e);
+  $('etr-' + ed.track).checked = true;
+  buildTypeGrid(ed.track, e ? e.type : null);
+  $('edMonth').value = String(p.m); $('edYear').value = String(p.y);
+  $('edName').value = e ? e.title : ''; $('edScore').value = String(e ? e.score : 2);
+  $('edStory').value = e ? e.story : ''; $('edReflect').value = e ? e.reflection : '';
+  $('edLesson').value = e ? e.lesson : ''; $('edPeople').value = e ? e.people : '';
+  $('edDelete').hidden = !e; $('edDelete').textContent = 'Delete';
+  $('edSave').disabled = false; setStatus('edStatus', '');
+  updateScoreOut(); updateFuture();
+  $('editor').hidden = false;
+  $('edName').focus();
+}
+async function dropAssets(ids){ for (const id of ids) { forgetPhotoUrl(id); try { await state.assets.delete(id); } catch (e) {} } }
+function closeEditor(){
+  $('editor').hidden = true;
+  if (ed.from && ed.from.focus && document.contains(ed.from)) ed.from.focus();
+}
+async function saveEvent(ev){
+  ev.preventDefault();
+  if (ed.busy) return;
+  const title = $('edName').value.trim();
+  if (!title) { setStatus('edStatus', 'Give this moment a headline.'); $('edName').focus(); return; }
+  const y = parseInt($('edYear').value, 10);
+  if (!(y >= 1970 && y <= 2100)) { setStatus('edStatus', 'Enter a four-digit year.'); $('edYear').focus(); return; }
+  const date = y + '-' + String(+$('edMonth').value).padStart(2, '0');
+  const chk = document.querySelector('input[name=etype]:checked');
+  const existing = ed.id ? state.events.find(x => x.id === ed.id) : null;
+  const id = ed.id || (date + '-' + Math.random().toString(36).slice(2, 7));
+  const doc = {track:ed.track, lesson:$('edLesson').value.trim(), people:$('edPeople').value.trim(), date, type:chk ? chk.value : 'win', title, score:+$('edScore').value, story:$('edStory').value.trim(), reflection:$('edReflect').value.trim(),
+    createdAt:(existing && existing.createdAt) || Date.now(), updatedAt:Date.now()};
+  ed.busy = true; $('edSave').disabled = true; setStatus('edStatus', 'Saving…', true);
+  try { await state.db.doc('events/' + id).set(doc); }
+  catch (err) { ed.busy = false; $('edSave').disabled = false; setStatus('edStatus', 'Could not save. Check your connection and try again.'); return; }
+  ed.busy = false; closeEditor(); state.pendingSel = id; select(id, {reveal:true});
+}
+async function deleteEvent(){
+  if (!ed.id) return;
+  if (!ed.confirmDel) { ed.confirmDel = true; $('edDelete').textContent = 'Tap again to delete'; setTimeout(() => { ed.confirmDel = false; $('edDelete').textContent = 'Delete'; }, 4000); return; }
+  ed.busy = true;
+  try { await state.db.doc('events/' + ed.id).delete(); }
+  catch (err) { ed.busy = false; setStatus('edStatus', 'Could not delete. Try again.'); return; }
+  ed.busy = false; closeEditor();
+}
+/* photo collage */
+const pe = {id:null, busy:false, confirmDel:false, from:null, seq:0};
+async function addPhotos(files){
+  files = files.filter(f => f && /^image\//.test(f.type));
+  if (!files.length) { setStatus('photoStatus', 'Choose image files (JPEG, PNG or WebP).'); return; }
+  if (!state.assets || !state.db) { setStatus('photoStatus', 'Adding photos is not available in this view.'); return; }
+  let order = state.photos.reduce((m, p) => Math.max(m, p.order), 0), ok = 0, n = 0, fail = '';
+  for (const f of files) {
+    n++; setStatus('photoStatus', `Uploading photo ${n} of ${files.length}…`, true);
+    let r;
+    try { r = await state.assets.upload(await shrink(f, 1800), {type:'image/jpeg'}); }
+    catch (err) { fail = uploadMsg(err); continue; }
+    order += 1;
+    const id = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    try { await state.db.doc('photos/' + id).set({track:state.view, assetId:r.id, caption:'', when:'', size:'auto', order, createdAt:Date.now()}); ok++; }
+    catch (err) { fail = 'A photo uploaded but could not be saved. Try again.'; try { await state.assets.delete(r.id); } catch (e) {} }
+  }
+  if (fail) setStatus('photoStatus', (ok ? ok + ' added. ' : '') + fail);
+  else setStatus('photoStatus', ok === 1 ? 'Photo added. Tap the pencil on it to write a caption.' : ok + ' photos added. Tap the pencil on a photo to write its caption.', true);
+}
+function openPhotoEditor(id){
+  const p = state.photos.find(x => x.id === id); if (!p) return;
+  pe.id = id; pe.busy = false; pe.confirmDel = false; pe.from = document.activeElement;
+  const pv = $('pPreview'), pseq = ++pe.seq, pnow = cachedSrc(p);
+  $('pMiss').hidden = true;
+  if (pnow) { pv.hidden = false; pv.src = pnow; }
+  else {
+    pv.hidden = true; pv.removeAttribute('src');
+    photoSrcAsync(p).then(u => { if (pseq === pe.seq) { pv.hidden = false; pv.src = u; } }, () => { if (pseq === pe.seq) $('pMiss').hidden = false; });
+  }
+  $('pCaption').value = p.caption; $('pWhen').value = p.when; $('pSize').value = p.size;
+  $('pDelete').textContent = 'Delete photo'; $('pSave').disabled = false; setStatus('pStatus', '');
+  $('photoEditor').hidden = false; refreshOrderButtons(); $('pCaption').focus();
+}
+function refreshOrderButtons(){
+  if ($('photoEditor').hidden) return;
+  const list = sortedPhotos(), i = list.findIndex(x => x.id === pe.id);
+  if (i < 0) { closePhotoEditor(); return; }
+  $('pEarlier').disabled = i === 0; $('pLater').disabled = i === list.length - 1;
+}
+function closePhotoEditor(){
+  pe.seq++; $('photoEditor').hidden = true; $('pPreview').removeAttribute('src');
+  if (pe.from && pe.from.focus && document.contains(pe.from)) pe.from.focus();
+  pe.id = null;
+}
+async function savePhoto(ev){
+  ev.preventDefault(); if (pe.busy || !pe.id) return;
+  pe.busy = true; $('pSave').disabled = true; setStatus('pStatus', 'Saving…', true);
+  try { await state.db.doc('photos/' + pe.id).update({caption:$('pCaption').value.trim(), when:$('pWhen').value.trim(), size:$('pSize').value, updatedAt:Date.now()}); }
+  catch (err) { pe.busy = false; $('pSave').disabled = false; setStatus('pStatus', 'Could not save. Try again.'); return; }
+  pe.busy = false; closePhotoEditor();
+}
+async function movePhoto(dir){
+  if (pe.busy || !pe.id) return;
+  const arr = sortedPhotos(), i = arr.findIndex(x => x.id === pe.id), j = i + dir;
+  if (i < 0 || j < 0 || j >= arr.length) return;
+  [arr[i], arr[j]] = [arr[j], arr[i]];
+  pe.busy = true; setStatus('pStatus', 'Moving…', true);
+  try { await Promise.all(arr.map((p, k) => p.order !== k + 1 ? state.db.doc('photos/' + p.id).update({order:k + 1}) : null)); setStatus('pStatus', ''); }
+  catch (err) { setStatus('pStatus', 'Could not move the photo. Try again.'); }
+  pe.busy = false; refreshOrderButtons();
+}
+async function deletePhoto(){
+  if (!pe.id || pe.busy) return;
+  if (!pe.confirmDel) { pe.confirmDel = true; $('pDelete').textContent = 'Tap again to delete'; setTimeout(() => { pe.confirmDel = false; $('pDelete').textContent = 'Delete photo'; }, 4000); return; }
+  const p = state.photos.find(x => x.id === pe.id); pe.busy = true;
+  try { await state.db.doc('photos/' + pe.id).delete(); }
+  catch (err) { pe.busy = false; setStatus('pStatus', 'Could not delete. Try again.'); return; }
+  if (p && p.assetId && state.assets) await dropAssets([p.assetId]);
+  pe.busy = false; closePhotoEditor();
+}
+
+/* share and export */
+function timelineText(){
+  const evs = sorted(), title = (state.meta && state.meta.title) || 'My journey';
+  const flat = t => String(t).replace(/\n+/g, ' ');
+  const lines = [title + ' · ' + VIEWS[state.view].label, ''];
+  evs.forEach(e => {
+    lines.push(fmtDate(e.date) + ' · ' + (state.view === 'both' ? VIEWS[e.track].label + ' · ' : '') + TYPES[e.type].label + (isPlanned(e) ? ' (planned)' : '') + ': ' + e.title + ' (' + fmtScore(e.score) + ')');
+    if (e.story) lines.push('  ' + flat(e.story));
+    if (e.reflection) lines.push('  ' + reflectLabel(e.score) + ': ' + flat(e.reflection));
+    if (e.lesson) lines.push('  Learned: ' + flat(e.lesson));
+    if (e.people) lines.push('  With: ' + e.people);
+    lines.push('');
+  });
+  return lines.join('\n').trim();
+}
+const sh = {from:null};
+function openShare(){
+  sh.from = document.activeElement;
+  $('shText').value = timelineText();
+  $('shImage').hidden = !sorted().length; $('shBackup').hidden = !state.canEdit || !state.db;
+  $('shCopy').hidden = !sorted().length; setStatus('shStatus', '');
+  $('shareSheet').hidden = false; $('shClose').focus();
+}
+function closeShare(){ pendingSave = null; $('shareSheet').hidden = true; if (sh.from && sh.from.focus && document.contains(sh.from)) sh.from.focus(); }
+async function copyText(){
+  const ta = $('shText'); ta.value = timelineText();
+  try { await navigator.clipboard.writeText(ta.value); setStatus('shStatus', 'Copied. Paste it into an email or a note.', true); return; } catch (e) {}
+  ta.focus(); ta.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+  setStatus('shStatus', ok ? 'Copied. Paste it into an email or a note.' : 'Select the text below and copy it.', ok);
+}
+async function chartToPng(){
+  const svg = $('chart').querySelector('svg'); if (!svg) throw new Error('nochart');
+  const W = +svg.getAttribute('width'), Hh = +svg.getAttribute('height');
+  const clone = svg.cloneNode(true); clone.setAttribute('xmlns', NS);
+  const src = svg.querySelectorAll('*'), dst = clone.querySelectorAll('*');
+  const props = ['fill','fill-opacity','stroke','stroke-opacity','stroke-width','stroke-dasharray','stroke-linecap','stroke-linejoin','opacity','font-size','font-weight','letter-spacing','paint-order','text-anchor','color'];
+  src.forEach((s, i) => { const cs = getComputedStyle(s); let st = ''; props.forEach(p => { const v = cs.getPropertyValue(p); if (v) st += p + ':' + v + ';'; }); dst[i].setAttribute('style', st + 'font-family:system-ui,-apple-system,"Segoe UI",sans-serif;'); });
+  Array.from(clone.querySelectorAll('use')).forEach(u => {
+    const sym = document.getElementById((u.getAttribute('href') || '').replace('#', ''));
+    if (!sym) { u.remove(); return; }
+    const x = +u.getAttribute('x') || 0, y = +u.getAttribute('y') || 0, w = +u.getAttribute('width') || 24;
+    const g = document.createElementNS(NS, 'g');
+    g.setAttribute('transform', `translate(${x} ${y}) scale(${w/24})`); g.setAttribute('style', 'color:' + (u.style.color || '#000'));
+    g.innerHTML = sym.innerHTML; u.replaceWith(g);
+  });
+  const xml = new XMLSerializer().serializeToString(clone);
+  const img = new Image();
+  await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('img')); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml); });
+  const root = getComputedStyle(document.documentElement), cv = n => root.getPropertyValue(n).trim();
+  const sc = W > 2400 ? 1 : 2, pad = 32, headH = 118, ff = 'system-ui,-apple-system,"Segoe UI",sans-serif';
+  const c = document.createElement('canvas'); c.width = (W + pad*2) * sc; c.height = (Hh + headH + pad*2) * sc;
+  const g = c.getContext('2d'); g.scale(sc, sc);
+  g.fillStyle = getComputedStyle(document.body).backgroundColor; g.fillRect(0, 0, W + pad*2, Hh + headH + pad*2);
+  g.fillStyle = cv('--muted'); g.font = '500 13px ui-monospace,Menlo,monospace'; g.fillText($('eyebrow').textContent.toUpperCase(), pad, pad + 14);
+  g.fillStyle = cv('--ink'); g.font = '700 40px ' + ff; g.fillText($('title').textContent, pad, pad + 58);
+  const sub = (state.meta && state.meta.subtitle) || '';
+  if (sub) { g.fillStyle = cv('--muted'); g.font = '400 17px ' + ff; g.fillText(sub, pad, pad + 88); }
+  const cy = pad + headH;
+  g.beginPath(); if (g.roundRect) g.roundRect(pad, cy, W, Hh, 16); else g.rect(pad, cy, W, Hh);
+  g.fillStyle = cv('--surface'); g.fill(); g.strokeStyle = cv('--line'); g.lineWidth = 1; g.stroke();
+  g.drawImage(img, pad, cy, W, Hh);
+  return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('png')), 'image/png'));
+}
+/* Saving a file: the share sheet on touch devices that can share files, otherwise a download link. */
+let pendingSave = null;   // a finished file whose share tap expired; the next tap shares it at once
+const coarsePointer = () => !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+const ymd = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+/* Resolves 'saved', 'cancelled' (share sheet closed) or 'again' (the tap expired: tap once more). Rejects if nothing worked. */
+async function saveFile(filename, blob){
+  if (coarsePointer() && typeof navigator.share === 'function' && typeof navigator.canShare === 'function') {
+    let file = null;
+    try { file = new File([blob], filename, {type:blob.type || 'application/octet-stream'}); } catch (e) {}
+    let can = false;
+    try { can = !!file && navigator.canShare({files:[file]}); } catch (e) {}
+    if (can) {
+      try { await navigator.share({files:[file]}); pendingSave = null; return 'saved'; }
+      catch (e) {
+        if (e && e.name === 'AbortError') { pendingSave = null; return 'cancelled'; }
+        if (e && e.name === 'NotAllowedError') { pendingSave = {filename, blob}; return 'again'; }
+        // Anything else: fall back to a download.
+      }
+    }
+  }
+  pendingSave = null;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; a.rel = 'noopener'; a.hidden = true;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return 'saved';
+}
+async function saveImage(){
+  if (!sorted().length) return;
+  const name = 'journey-' + state.view + '.png';
+  let blob;
+  if (pendingSave && pendingSave.filename === name) blob = pendingSave.blob;   // no await before sharing, so the tap still counts
+  else {
+    setStatus('shStatus', 'Preparing the picture…', true);
+    try { blob = await chartToPng(); } catch (e) { setStatus('shStatus', 'Could not make the picture. Use “Copy as text” instead.'); return; }
+  }
+  let r; try { r = await saveFile(name, blob); } catch (err) { setStatus('shStatus', 'Could not save the picture. Use “Copy as text” instead.'); return; }
+  if (r === 'cancelled') setStatus('shStatus', 'Not saved.');
+  else if (r === 'again') setStatus('shStatus', 'Ready. Tap Save chart as image again.', true);
+  else setStatus('shStatus', 'Picture ready.', true);
+}
+async function saveBackup(statusId){
+  if (!state.db || typeof state.db.exportAll !== 'function') return;
+  const blob = new Blob([JSON.stringify(state.db.exportAll(), null, 2)], {type:'application/json'});
+  let r; try { r = await saveFile('altitude-backup-' + ymd() + '.json', blob); } catch (err) { setStatus(statusId, 'Could not save the backup.'); return; }
+  if (r === 'cancelled') setStatus(statusId, 'Not saved.');
+  else if (r === 'again') setStatus(statusId, 'Ready. Tap Back up data again.', true);
+  else setStatus(statusId, 'Backup ready. It holds your moments and captions, not the photo files.', true);
+}
+
+/* title editor */
+const mt = {busy:false, from:null};
+function openMeta(){
+  const m = state.meta || {};
+  mt.busy = false; mt.from = document.activeElement;
+  $('mTitle').value = m.title || ''; $('mSub').value = m.subtitle || '';
+  setStatus('mStatus', '');
+  $('metaEditor').hidden = false; $('mTitle').focus();
+}
+function closeMeta(){
+  $('metaEditor').hidden = true; if (mt.from && mt.from.focus) mt.from.focus();
+}
+async function saveMeta(ev){
+  ev.preventDefault(); if (mt.busy) return;
+  mt.busy = true; $('mSave').disabled = true; setStatus('mStatus', 'Saving…', true);
+  try { await state.db.doc('journey/meta').set({title:$('mTitle').value.trim(), subtitle:$('mSub').value.trim()}); }
+  catch (err) { mt.busy = false; $('mSave').disabled = false; setStatus('mStatus', 'Could not save. Try again.'); return; }
+  mt.busy = false; $('mSave').disabled = false; closeMeta();
+}
+
+/* ---------- sync chip and settings ---------- */
+function chipInfo(s){
+  if (!s || s.state === 'local') return {text:'On this device only', kind:'local'};
+  if (s.state === 'auth' || s.state === 'error') return {text:'Sync needs attention', kind:'attn'};
+  if (s.state === 'offline') return {text: s.pending > 0 ? 'Offline · ' + s.pending + ' waiting' : 'Offline', kind:'offline'};
+  if (s.state === 'syncing' || s.pending > 0) return {text:'Saving…', kind:'busy'};
+  return {text:'Synced', kind:'synced'};
+}
+function renderSyncChip(){
+  const btn = $('syncChip'); if (!btn) return;
+  btn.hidden = !state.db;
+  if (!state.db) return;
+  const i = chipInfo(state.sync), t = $('syncChipText');
+  if (t.textContent !== i.text) { t.textContent = i.text; btn.setAttribute('aria-label', 'Sync: ' + i.text + '. Open settings.'); }
+  if (btn.getAttribute('data-s') !== i.kind) btn.setAttribute('data-s', i.kind);
+}
+const SYNC_ERRORS = {
+  token_refused: 'GitHub refused the token. It may have expired. Paste a new one.',
+  no_permission: 'The token is not allowed to use the altitude-data repository. Make a new token with Contents set to Read and write, and paste it here.',
+  repo_not_found: 'GitHub cannot find the altitude-data repository with this token. Check the token was made for that repository, then paste it again.',
+  read_only: 'The token can only read. Make a new token with Contents set to Read and write, and paste it here.',
+  rate_limited: 'GitHub asked Altitude to slow down. It will try again by itself in a few minutes.',
+  server: 'GitHub is having trouble right now. Altitude will try again by itself. Your data is safe on this device.',
+  conflict: 'Another device kept saving at the same moment. Altitude will try again by itself. If this stays, tap Sync now.',
+  public_repo: 'The altitude-data repository is public, so nothing was synced. Make it private on GitHub, then tap Sync now.',
+  remote_corrupt: 'The synced file on GitHub could not be read, so Altitude left it alone. Your data is safe on this device. Check data.json in the repository.',
+  remote_newer: 'Your data was saved by a newer version of Altitude. Reload the app to update.',
+  quota_or_state: 'This device has no room left to save. Free up some space, then tap Sync now.',
+  unknown: 'Syncing hit a problem. Your data is safe on this device. Tap Sync now to try again.'
+};
+const TOKEN_SAVED = 'Token saved on this device. Syncing now…';
+const CONNECT_ERRORS = {
+  bad_token: 'That does not look like a GitHub token. Copy the whole token again and paste it here.',
+  bad_repo: 'The repository name is not valid.',
+  quota_or_state: 'Could not keep the token on this device. Free up some space and try again.'
+};
+function syncLine(s){
+  if (s.state === 'auth' || s.state === 'error') return {text:SYNC_ERRORS[s.error] || SYNC_ERRORS.unknown, bad:true};
+  if (s.state === 'offline') return {text:'Offline. Your changes are saved on this device and will sync when you are back online.', bad:false};
+  if (s.state === 'syncing') return {text:'Syncing now…', bad:false};
+  if (s.pending > 0) return {text:'Connected. Your latest changes will sync in a moment.', bad:false};
+  return {text:'Synced. Your journey is up to date on GitHub.', bad:false};
+}
+function ago(t){
+  if (!t || !isFinite(t)) return 'Not yet';
+  const sec = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (sec < 45) return 'Just now';
+  const m = Math.round(sec / 60); if (m < 60) return m + ' min ago';
+  const hr = Math.round(m / 60); if (hr < 24) return hr + ' h ago';
+  const d = Math.round(hr / 24); return d === 1 ? 'Yesterday' : d + ' days ago';
+}
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+const stt = {from:null, timer:null, busy:false, confirmForget:false, confirmReplace:false, forgetT:null, replaceT:null, restore:null};
+function renderSettings(){
+  if ($('settings').hidden || !state.db) return;
+  const s = state.sync || state.db.sync.status(), on = s.state !== 'local';
+  // A refused token needs the paste field next to the message that asks for a new one.
+  $('stOff').hidden = on && s.state !== 'auth'; $('stIntro').hidden = on; $('stOn').hidden = !on;
+  if ($('stSyncMsg').textContent === TOKEN_SAVED && (['auth','error','offline'].includes(s.state) || (s.state === 'idle' && !s.pending && s.lastSyncedAt))) setStatus('stSyncMsg', '');
+  if (on) {
+    const l = syncLine(s), line = $('stStatusLine');
+    line.textContent = l.text; line.className = 'st-line' + (l.bad ? ' bad' : '');
+    $('stLast').textContent = ago(s.lastSyncedAt);
+    $('stPending').textContent = s.pending > 0 ? plural(s.pending, 'change', 'changes') : 'Nothing';
+    $('stHint').textContent = s.tokenHint ? 'Ends in ' + s.tokenHint : 'Saved on this device';
+    $('stSyncNow').disabled = s.state === 'syncing';
+  }
+  let conflicts = [];
+  try { conflicts = typeof state.db.sync.conflicts === 'function' ? state.db.sync.conflicts() : []; } catch (e) {}
+  $('stConflicts').hidden = !conflicts.length;
+  if (conflicts.length) $('stConflictLine').textContent = plural(conflicts.length, 'overwritten edit is', 'overwritten edits are') + ' kept on this device, in case you want one back.';
+}
+function openSettings(){
+  if (!state.db) return;
+  stt.from = document.activeElement; stt.confirmForget = false; stt.confirmReplace = false;
+  $('stForget').textContent = 'Forget token on this device'; $('stReplace').textContent = 'Replace everything';
+  setStatus('stSyncMsg', ''); setStatus('stBackMsg', '');
+  $('stToken').value = ''; resetRestore();
+  state.sync = state.db.sync.status();
+  $('settings').hidden = false; renderSettings(); $('stClose').focus();
+  clearInterval(stt.timer); stt.timer = setInterval(renderSettings, 15000);
+}
+function closeSettings(){
+  clearInterval(stt.timer); stt.timer = null; clearTimeout(stt.forgetT); clearTimeout(stt.replaceT);
+  $('stToken').value = ''; resetRestore();
+  $('settings').hidden = true;
+  if (stt.from && stt.from.focus && document.contains(stt.from)) stt.from.focus();
+}
+async function connectToken(ev){
+  ev.preventDefault();
+  if (stt.busy || !state.db) return;
+  const input = $('stToken'), value = input.value.trim();
+  input.value = '';   // never keep the token in the page, whatever happens next
+  if (!value) { setStatus('stSyncMsg', 'Paste your token first.'); input.focus(); return; }
+  stt.busy = true; $('stConnect').disabled = true; setStatus('stSyncMsg', 'Connecting…', true);
+  try { await state.db.sync.configure({token:value}); setStatus('stSyncMsg', TOKEN_SAVED, true); }
+  catch (e) { setStatus('stSyncMsg', CONNECT_ERRORS[e && e.code] || 'Could not connect. Check the token and try again.'); }
+  stt.busy = false; $('stConnect').disabled = false;
+  state.sync = state.db.sync.status(); renderSyncChip(); renderSettings();
+}
+async function syncNowClicked(){
+  if (!state.db || stt.busy) return;
+  stt.busy = true; $('stSyncNow').disabled = true; setStatus('stSyncMsg', '');
+  try { await state.db.sync.syncNow(); } catch (e) { setStatus('stSyncMsg', 'Syncing hit a problem. Try again in a moment.'); }
+  stt.busy = false; state.sync = state.db.sync.status(); renderSyncChip(); renderSettings();
+}
+async function forgetToken(){
+  if (!state.db || stt.busy) return;
+  const b = $('stForget');
+  if (!stt.confirmForget) {
+    stt.confirmForget = true; b.textContent = 'Tap again to forget the token';
+    stt.forgetT = setTimeout(() => { stt.confirmForget = false; b.textContent = 'Forget token on this device'; }, 4000);
+    return;
+  }
+  clearTimeout(stt.forgetT); stt.confirmForget = false; b.textContent = 'Forget token on this device';
+  stt.busy = true;
+  try { await state.db.sync.clear(); setStatus('stSyncMsg', 'Token forgotten. Your data stays on this device.', true); }
+  catch (e) { setStatus('stSyncMsg', 'Could not forget the token. Try again.'); }
+  stt.busy = false; state.sync = state.db.sync.status(); renderSyncChip(); renderSettings();
+}
+async function downloadConflicts(){
+  let list = []; try { list = state.db.sync.conflicts(); } catch (e) {}
+  const blob = new Blob([JSON.stringify(list, null, 2)], {type:'application/json'});
+  let r; try { r = await saveFile('altitude-overwritten-edits-' + ymd() + '.json', blob); } catch (e) { setStatus('stSyncMsg', 'Could not save the file.'); return; }
+  setStatus('stSyncMsg', r === 'cancelled' ? 'Not saved.' : r === 'again' ? 'Tap Download them again.' : 'File ready.', r !== 'cancelled');
+}
+
+/* restore from a backup file */
+const MAX_BACKUP = 20 * 1024 * 1024, ID_OK = /^[A-Za-z0-9_-]{1,80}$/;
+const BAD_BACKUP = 'That file is not an Altitude backup, so nothing was changed. Choose a file saved with “Back up data”.';
+function resetRestore(){
+  stt.restore = null; stt.confirmReplace = false; clearTimeout(stt.replaceT);
+  $('stPreview').hidden = true; $('stReplace').textContent = 'Replace everything'; $('stFile').value = '';
+}
+function inspectBackup(data){
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  const ev = data.events, ph = data.photos;
+  if ((ev !== undefined && !Array.isArray(ev)) || (ph !== undefined && !Array.isArray(ph))) return null;
+  if (ev === undefined && ph === undefined && !(data.meta && typeof data.meta === 'object')) return null;
+  const ids = arr => (arr || []).filter(x => x && typeof x === 'object' && typeof x.id === 'string' && ID_OK.test(x.id)).map(x => x.id);
+  const evIds = ids(ev), phIds = ids(ph);
+  const haveE = new Set(state.events.map(e => e.id)), haveP = new Set(state.photos.map(p => p.id));
+  const t = typeof data.exportedAt === 'string' ? new Date(data.exportedAt) : null;
+  return {moments:evIds.length, photos:phIds.length, newMoments:evIds.filter(i => !haveE.has(i)).length, newPhotos:phIds.filter(i => !haveP.has(i)).length,
+    date: t && isFinite(t.getTime()) ? t.toLocaleDateString(undefined, {day:'numeric', month:'short', year:'numeric'}) : null};
+}
+async function chooseBackup(file){
+  resetRestore(); setStatus('stBackMsg', '');
+  if (!file) return;
+  if (file.size > MAX_BACKUP) { setStatus('stBackMsg', 'That file is larger than 20 MB, so it is not an Altitude backup. Nothing was changed.'); return; }
+  let data; try { data = JSON.parse(await file.text()); } catch (e) { setStatus('stBackMsg', BAD_BACKUP); return; }
+  const info = inspectBackup(data);
+  if (!info) { setStatus('stBackMsg', BAD_BACKUP); return; }
+  stt.restore = {data};
+  $('stPrevInfo').textContent = 'This backup holds ' + plural(info.moments, 'moment', 'moments') + ' and ' + plural(info.photos, 'photo', 'photos') + ', saved ' + (info.date || 'on an unknown date') + '.';
+  $('stPrevNew').textContent = (info.newMoments || info.newPhotos)
+    ? plural(info.newMoments, 'moment', 'moments') + ' and ' + plural(info.newPhotos, 'photo', 'photos') + ' in it are new compared with this device.'
+    : 'Nothing in it is new compared with this device.';
+  $('stPreview').hidden = false;
+}
+async function runRestore(mode){
+  if (!stt.restore || stt.busy || !state.db) return;
+  if (mode === 'replace' && !stt.confirmReplace) {
+    stt.confirmReplace = true; $('stReplace').textContent = 'Tap again to replace everything';
+    stt.replaceT = setTimeout(() => { stt.confirmReplace = false; $('stReplace').textContent = 'Replace everything'; }, 4000);
+    return;
+  }
+  const data = stt.restore.data;
+  stt.busy = true; $('stMerge').disabled = true; $('stReplace').disabled = true; setStatus('stBackMsg', 'Restoring…', true);
+  try {
+    const r = await state.db.importAll(data, {mode});
+    resetRestore();
+    setStatus('stBackMsg', 'Restored. ' + plural(r && r.imported || 0, 'item', 'items') + ' imported, ' + (r && r.skipped || 0) + ' skipped.', true);
+  } catch (e) {
+    resetRestore();
+    setStatus('stBackMsg', e && e.code === 'invalid' ? BAD_BACKUP : 'Could not restore that file. Nothing was changed.');
+  }
+  stt.busy = false; $('stMerge').disabled = false; $('stReplace').disabled = false;
+}
+
+/* ---------- start ---------- */
+function bind(){
+  const chart = $('chart');
+  chart.addEventListener('click', ev => { const g = ev.target.closest && ev.target.closest('.mk'); if (g) select(g.getAttribute('data-id'), {reveal:true}); });
+  chart.addEventListener('keydown', ev => { if (ev.key !== 'Enter' && ev.key !== ' ') return; const g = ev.target.closest && ev.target.closest('.mk'); if (g) { ev.preventDefault(); select(g.getAttribute('data-id'), {reveal:true}); } });
+  $('btnAdd').addEventListener('click', () => openEditor(null));
+  $('btnMeta').addEventListener('click', openMeta);
+  $('btnShare').addEventListener('click', openShare);
+  $('shClose').addEventListener('click', closeShare);
+  $('shImage').addEventListener('click', saveImage);
+  $('shCopy').addEventListener('click', copyText);
+  $('shBackup').addEventListener('click', () => saveBackup('shStatus'));
+  $('btnSettings').addEventListener('click', openSettings);
+  $('syncChip').addEventListener('click', openSettings);
+  $('stClose').addEventListener('click', closeSettings);
+  $('stForm').addEventListener('submit', connectToken);
+  $('stSyncNow').addEventListener('click', syncNowClicked);
+  $('stForget').addEventListener('click', forgetToken);
+  $('stConflictDl').addEventListener('click', downloadConflicts);
+  $('stBackup').addEventListener('click', () => saveBackup('stBackMsg'));
+  $('stRestore').addEventListener('click', () => $('stFile').click());
+  $('stFile').addEventListener('change', ev => { const f = ev.target.files && ev.target.files[0]; chooseBackup(f); });
+  $('stMerge').addEventListener('click', () => runRestore('merge'));
+  $('stReplace').addEventListener('click', () => runRestore('replace'));
+  $('stPrevCancel').addEventListener('click', () => { resetRestore(); setStatus('stBackMsg', ''); });
+  $('lbImg').addEventListener('error', () => { if ($('lbImg').getAttribute('src')) { $('lbImg').hidden = true; $('lbMiss').hidden = false; } });
+  $('pPreview').addEventListener('error', () => { if ($('pPreview').getAttribute('src')) { $('pPreview').hidden = true; $('pMiss').hidden = false; } });
+  $('edTrackField').addEventListener('change', ev => { if (ev.target.name === 'etrack') { const cur = document.querySelector('input[name=etype]:checked'); ed.track = ev.target.value; buildTypeGrid(ed.track, cur ? cur.value : null); } });
+  $('edMonth').addEventListener('change', updateFuture); $('edYear').addEventListener('input', updateFuture);
+  const kb = $('keyBox'); let wide = window.innerWidth > 760; kb.open = wide;
+  window.addEventListener('resize', () => { const w = window.innerWidth > 760; if (w !== wide) { wide = w; kb.open = w; } });
+  $('edForm').addEventListener('submit', saveEvent);
+  $('edClose').addEventListener('click', closeEditor);
+  $('edCancel').addEventListener('click', closeEditor);
+  $('edDelete').addEventListener('click', deleteEvent);
+  $('edScore').addEventListener('input', updateScoreOut);
+  $('btnPhotos').addEventListener('click', () => $('photoFile').click());
+  $('photoFile').addEventListener('change', ev => { const f = Array.from(ev.target.files || []); ev.target.value = ''; addPhotos(f); });
+  $('pForm').addEventListener('submit', savePhoto);
+  $('pClose').addEventListener('click', closePhotoEditor);
+  $('pCancel').addEventListener('click', closePhotoEditor);
+  $('pDelete').addEventListener('click', deletePhoto);
+  $('pEarlier').addEventListener('click', () => movePhoto(-1));
+  $('pLater').addEventListener('click', () => movePhoto(1));
+  $('lbEdit').addEventListener('click', () => { const it = lb.items[lb.i]; closeLightbox(); if (it && it.id) openPhotoEditor(it.id); });
+  const ps = $('photoSec'), canDrop = ev => state.canEdit && state.assets && ev.dataTransfer && Array.from(ev.dataTransfer.types || []).indexOf('Files') >= 0;
+  ['dragenter','dragover'].forEach(t => ps.addEventListener(t, ev => { if (!canDrop(ev)) return; ev.preventDefault(); ps.classList.add('drop'); }));
+  ps.addEventListener('dragleave', ev => { if (!ps.contains(ev.relatedTarget)) ps.classList.remove('drop'); });
+  ps.addEventListener('drop', ev => { ps.classList.remove('drop'); if (!canDrop(ev)) return; ev.preventDefault(); addPhotos(Array.from(ev.dataTransfer.files || [])); });
+  $('mForm').addEventListener('submit', saveMeta);
+  $('mClose').addEventListener('click', closeMeta);
+  $('mCancel').addEventListener('click', closeMeta);
+  $('lbClose').addEventListener('click', closeLightbox);
+  $('lbPrev').addEventListener('click', () => stepLb(-1));
+  $('lbNext').addEventListener('click', () => stepLb(1));
+  $('lb').addEventListener('click', ev => { if (ev.target === $('lb')) closeLightbox(); });
+  document.addEventListener('keydown', ev => {
+    if (!$('lb').hidden) { if (ev.key === 'Escape') closeLightbox(); else if (ev.key === 'ArrowLeft') stepLb(-1); else if (ev.key === 'ArrowRight') stepLb(1); return; }
+    if ((ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') && !ev.defaultPrevented && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+      const t = ev.target;
+      if (['editor','metaEditor','photoEditor','shareSheet','settings'].some(id => !$(id).hidden)) return;
+      if (t === document.body || (t.closest && (t.closest('.mk') || t.closest('#detail')))) {
+        const evs = sorted(), i = evs.findIndex(e => e.id === state.selId), n = evs[i + (ev.key === 'ArrowRight' ? 1 : -1)];
+        if (n) { const onMk = t.closest && t.closest('.mk'); ev.preventDefault(); select(n.id, {reveal:false}); if (onMk) { const g = document.querySelector('.mk.sel'); if (g) g.focus({preventScroll:true}); } }
+        return;
+      }
+    }
+    if (ev.key === 'Escape') { if (!$('settings').hidden) closeSettings(); else if (!$('shareSheet').hidden) closeShare(); else if (!$('photoEditor').hidden) closePhotoEditor(); else if (!$('editor').hidden) closeEditor(); else if (!$('metaEditor').hidden) closeMeta(); }
+  });
+  $('tabs').addEventListener('keydown', ev => {
+    if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+    const ks = Object.keys(VIEWS), i = ks.indexOf(state.view), k = ks[(i + (ev.key === 'ArrowRight' ? 1 : ks.length - 1)) % ks.length];
+    ev.preventDefault(); setView(k); $('tab-' + k).focus();
+  });
+  window.addEventListener('hashchange', () => { const v = viewFromHash(); if (v) setView(v, true); });
+  let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(renderChart, 150); });
+}
+function readSnapshot(){
+  const el = $('snapshot');
+  if (!el) return undefined;                    // not a snapshot page
+  try { const o = JSON.parse(el.textContent); return o && typeof o === 'object' && !Array.isArray(o) ? o : null; } catch (e) { return null; }
+}
+const objs = a => (Array.isArray(a) ? a : []).filter(x => x && typeof x === 'object' && typeof x.id === 'string' && x.id);
+async function init(){
+  state.view = startView(); buildMonths(); bind(); renderAll();
+  const snap = readSnapshot();
+  if (snap !== undefined) {   // a read-only copy: never opens the store
+    state.snapshot = true;
+    if (!snap) { state.loaded = true; state.error = 'snapshot'; renderAll(); return; }
+    state.meta = snap.meta && typeof snap.meta === 'object' ? snap.meta : {};
+    state.events = objs(snap.events).map(e => norm(e.id, e));
+    state.photos = objs(snap.photos).map(p => normPhoto(p.id, p));
+    state.loaded = true; renderAll(); centerOn(state.selId, 'auto'); return;
+  }
+  let store;
+  try {
+    if (!window.AltitudeStore || typeof window.AltitudeStore.open !== 'function') throw new Error('nostore');
+    store = await window.AltitudeStore.open();
+  } catch (e) { state.loaded = true; state.error = 'nodb'; renderAll(); return; }
+  state.db = store; state.assets = store.assets; state.canEdit = true;
+  try { state.sync = store.sync.status(); } catch (e) {}
+  renderHead();
+  try { store.sync.onStatus(s => { state.sync = s; renderSyncChip(); renderSettings(); }); } catch (e) {}
+  let first = true;
+  store.collection('events').onSnapshot(snap => {
+    state.events = snap.docs.map(d => norm(d.id, d.data()));
+    state.loaded = true; state.error = null; renderAll();
+    if (first) { first = false; centerOn(state.selId, 'auto'); }
+  }, err => { state.loaded = true; state.error = (err && err.code) || 'error'; renderAll(); });
+  store.collection('photos').onSnapshot(snap => {
+    state.photos = snap.docs.map(d => normPhoto(d.id, d.data()));
+    const live = new Set(state.photos.map(p => p.assetId).filter(Boolean));
+    Array.from(photoUrls.keys()).forEach(id => { if (!live.has(id)) forgetPhotoUrl(id); });
+    renderPhotos(); refreshOrderButtons();
+  }, () => {});
+  store.doc('journey/meta').onSnapshot(s => { state.meta = s.exists ? (s.data() || {}) : {}; renderHead(); }, () => {});
+}
+init();

@@ -1,9 +1,10 @@
-const CACHE = 'altitude-v1';
+const CACHE = 'altitude-v2';
 
 const PRECACHE = [
   './',
   './index.html',
   './store.js',
+  './app.js',
   './manifest.webmanifest',
   './icons/icon.svg',
   './icons/favicon.svg',
@@ -50,7 +51,7 @@ function withTimeout(promise, ms) {
 
 async function networkFirst(req) {
   const cache = await caches.open(CACHE);
-  const fresh = fetch(req).then((res) => {
+  const fresh = fetch(req, { cache: 'no-cache' }).then((res) => {
     if (res.ok) cache.put(req, res.clone()).catch(() => {});
     return res;
   });

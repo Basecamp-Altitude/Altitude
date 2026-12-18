@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
 
 const PORT = 4173;
@@ -5,6 +7,8 @@ const PORT = 4173;
 export default defineConfig({
   testDir: 'tests/e2e',
   testMatch: '**/*.spec.mjs',
+  // Short path on purpose: downloads fail now and then when the repo sits deep enough to pass 260 characters on Windows.
+  outputDir: join(tmpdir(), 'altitude-e2e', process.env.E2E_OUT || 'all'),
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: 0,
