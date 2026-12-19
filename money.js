@@ -426,7 +426,7 @@ function mainAction() {
   return null;
 }
 const secHead = (title, ...right) => h('div', { class: 'mo-chart-head' }, h('h2', { class: 'mo-h2' }, title), ...right);
-/* A change: arrow, words for screen readers, text. d decides the direction; tone 'plain' leaves out the colours. */
+/* A change: arrow, words for screen readers, text. d decides the direction; tone 'plain' colours the arrow only, as under the graph. */
 function chip(d, text, tone) {
   return h('span', { class: 'mo-chip ' + (d > 0 ? 'up' : d < 0 ? 'dn' : 'no') + (tone ? ' ' + tone : '') }, d ? icon(d > 0 ? 'tri-up' : 'tri-down', 12) : null, d ? h('span', { class: 'sr-only' }, d > 0 ? 'Up ' : 'Down ') : null, text);
 }
@@ -494,19 +494,17 @@ function viewOverview() {
   return out;
 }
 function accountsBlock(last, base) {
-  const sec = card(secHead('Accounts', btn('Manage', () => openAccountsList(), 'small quiet')));
+  const sec = card(secHead('Accounts', btn('Manage', () => openAccountsList(), 'small quiet')), base ? h('p', { class: 'sec-note' }, 'Arrows show the change since ' + monthLabel(base.month) + '.') : null);
   GROUPS.forEach(([g, label]) => {
     const list = M.data.accounts.filter(a => a.group === g && isOpenIn(a, last.month) && last.byAccount && Object.prototype.hasOwnProperty.call(last.byAccount, a.id)).sort(byOrder);
     if (!list.length) return;
-    const total = g === 'reserved' ? last.reserved : last.groups[g];
-    sec.append(h('div', { class: 'mo-group' }, h('div', { class: 'mo-group-h' }, h('h3', null, label), list.length > 1 ? h('span', null, usd(total)) : null),
+    sec.append(h('div', { class: 'mo-group' }, h('h3', { class: 'mo-group-h' }, label),
       h('ul', { class: 'mo-list' }, list.map(a => {
         const now = last.byAccount[a.id], was = base && base.byAccount ? base.byAccount[a.id] : null, d = was == null ? null : now - was;
         return h('li', null, h('span', { class: 'mo-li-name' }, a.name), h('span', { class: 'mo-num' }, usd(now)),
           h('span', { class: 'mo-chg' }, d == null ? chip(0, base ? 'New' : '', 'plain') : d === 0 ? chip(0, 'No change', 'plain') : chip(d, usd(Math.abs(d)), 'plain')));
       }))));
   });
-  if (base) sec.append(h('p', { class: 'sec-note' }, 'Changes are compared with ' + monthLabel(base.month) + '.'));
   return sec;
 }
 function monthsBlock() {

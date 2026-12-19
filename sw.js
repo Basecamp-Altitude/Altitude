@@ -1,4 +1,4 @@
-const CACHE = 'altitude-v6';
+const CACHE = 'altitude-v7';
 
 const PRECACHE = [
   './',

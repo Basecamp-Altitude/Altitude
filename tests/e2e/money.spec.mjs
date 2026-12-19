@@ -535,6 +535,10 @@ test.describe('the four views', () => {
     await page.getByRole('button', { name: 'Show as table' }).click();
     await expect(page.locator('.mc-table').first()).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Accounts' })).toBeVisible();
+    await expect(page.locator('.mo-group-h')).toHaveText(['Cash', 'Investments', 'CPF', 'Set aside for property']);   // names only, no unexplained figures
+    // an account that went up has the same green arrow as the months under the graph
+    const paint = (sel, prop) => page.locator(sel).first().evaluate((e, k) => getComputedStyle(e)[k], prop);
+    expect(await paint('.mo-chg .mo-chip.up svg', 'color')).toBe(await paint('#moChart .mc-d-up path', 'fill'));
     await expect(page.getByText('Set aside for property').first()).toBeVisible();
     // the home is told by an arrow on the chart, not by an entry in the key
     await expect(page.locator('#moChart .mc-arrow').first()).toBeVisible(); await expect(page.locator('#moChart .mc-note').first()).toContainText('Home bought');
@@ -590,7 +594,7 @@ test.describe('what changed', () => {
     await openMoneyWithData(page);
     const label = k => new Date(monthAgo(k) + '-01T12:00').toLocaleString('en', { month: 'short' }) + ' ' + monthAgo(k).slice(0, 4), said = page.locator('.mo-vs').first();
     await pick(page, 'Last month'); await expect(said).toHaveText('compared with ' + label(1)); await expect(page.locator('.mo-change')).toContainText('Up $3,000');
-    await expect(page.getByText('Changes are compared with ' + label(1) + '.')).toBeVisible();
+    await expect(page.getByText('Arrows show the change since ' + label(1) + '.')).toBeVisible();
     await pick(page, 'Since start'); await expect(said).toHaveText('compared with ' + label(5));
     await expect(page.getByRole('button', { name: 'Since start' })).toBeFocused();
     await page.getByLabel('Compare with another month').selectOption(monthAgo(2)); await expect(said).toHaveText('compared with ' + label(2));

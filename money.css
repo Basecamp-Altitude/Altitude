@@ -49,6 +49,10 @@ body.mo-on section[aria-labelledby="chartH"]{display:none!important}
 .mo-chip.next{background:var(--up-soft);color:var(--up)}
 .mo-head .mo-chip{font-size:15px;padding:4px 10px}
 .mo-chip.plain{background:transparent;color:var(--muted);font-weight:400;font-size:13px;padding:0}
+/* as under the graph: the arrow has the colour, the amount is plain ink */
+.mo-chip.plain.up,.mo-chip.plain.dn{color:var(--ink);font-weight:500}
+.mo-chip.plain.up svg{color:var(--good)}
+.mo-chip.plain.dn svg{color:var(--down)}
 .mo-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
 .mo-col{display:flex;flex-direction:column;gap:16px;min-width:0}
 @media (max-width:760px){.mo-two{grid-template-columns:minmax(0,1fr)}}
@@ -88,8 +92,9 @@ body.mo-on section[aria-labelledby="chartH"]{display:none!important}
 .mo-sub-t{font-size:13px}
 .mo-chg{min-width:84px;display:flex;justify-content:flex-end}
 .mo-group{display:flex;flex-direction:column}
-.mo-group-h{display:flex;justify-content:space-between;gap:8px;align-items:baseline;padding-bottom:2px;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
-.mo-card .mo-group-h h3{font:400 13px var(--font-body)}
+/* the group is the strong line, its accounts are lighter in weight; its total is under "What it is made of" */
+.mo-card .mo-group-h{margin:0;padding-bottom:8px;border-bottom:2px solid var(--line);font:700 15px/1.4 var(--font-body);color:var(--ink)}
+.mo-group-h+.mo-list .mo-num{font-weight:500}
 .mo-foot{justify-content:flex-start;margin-left:-8px}
 .mo-empty{display:flex;flex-direction:column;gap:12px;align-items:flex-start}
 
