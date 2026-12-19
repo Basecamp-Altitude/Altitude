@@ -129,7 +129,7 @@
       loan = { ratePct: norm0(rate), termMonths: term };
     }
     return { rec: { id: id, name: str(field(o, 'name'), NAME_CAP), price: norm0(price), bookedOn: bookedOn, keysOn: keysOn, keysExpected: keysExpected,
-      values: cleanSeries(field(o, 'values'), 'value'), loan: loan, loanBalances: cleanSeries(field(o, 'loanBalances'), 'balance'), payFrom: payFrom } };
+      values: cleanSeries(field(o, 'values'), 'value'), loan: loan, loanBalances: cleanSeries(field(o, 'loanBalances'), 'balance'), interest: cleanSeries(field(o, 'interest'), 'amount'), payFrom: payFrom } };
   }
 
   function cleanPayment(o) {
@@ -220,7 +220,7 @@
   // month listed in `cutoffs` (month index -> day), where it gives the state on that day: later payments and
   // keys are left out (the next month picks them up).
   function propTimeline(prop, pays, endIdx, cutoffs) {
-    var ZERO = { paidPrice: 0, paidCash: 0, paidCpf: 0, paidLoan: 0, costs: 0, loanBal: 0, interest: 0, interestPaid: 0, repayment: 0, principal: 0, worth: 0, value: 0, valued: false };
+    var ZERO = { paidPrice: 0, paidCash: 0, paidCpf: 0, paidLoan: 0, costs: 0, loanBal: 0, interest: 0, repayment: 0, principal: 0, worth: 0, value: 0, valued: false };
     var byMonth = new Map(), typed = new Map(), base = Infinity, firstDraw = null, firstTyped = null, i, p;
     function see(idx) { if (idx <= endIdx && idx < base) base = idx; }
     for (i = 0; i < pays.length; i++) {
@@ -238,7 +238,7 @@
     if (keysIdx !== null) see(keysIdx);
 
     var sim = { loan: prop.loan, s: firstDraw === null ? firstTyped : firstTyped === null ? firstDraw : Math.min(firstDraw, firstTyped), B: 0 };
-    var rows = [], cum = { paidPrice: 0, paidCash: 0, paidCpf: 0, paidLoan: 0, costs: 0 }, vp = 0, interestSum = 0;
+    var rows = [], cum = { paidPrice: 0, paidCash: 0, paidCpf: 0, paidLoan: 0, costs: 0 }, vp = 0;
 
     function add(c, p) {
       if (p.kind === 'price') {
@@ -249,7 +249,7 @@
     function mkRow(c, st, step, keysReached, estimate) {
       var loanBal = roundCents(st.B), value = keysReached && estimate !== null ? estimate : c.paidPrice;
       return { paidPrice: c.paidPrice, paidCash: c.paidCash, paidCpf: c.paidCpf, paidLoan: c.paidLoan, costs: c.costs, loanBal: loanBal,
-        interest: step.interest, interestPaid: interestSum + step.interest, repayment: step.repayment, principal: step.principal, worth: value - loanBal, value: value, valued: keysReached && estimate !== null };
+        interest: step.interest, repayment: step.repayment, principal: step.principal, worth: value - loanBal, value: value, valued: keysReached && estimate !== null };
     }
 
     if (base !== Infinity) {
@@ -267,7 +267,6 @@
         for (j = 0; j < list.length; j++) { add(cum, list[j]); if (list[j].source === 'loan') draws += list[j].amount; }
         var step = loanStep(sim, i, draws, typedNow);
         rows.push(partial || mkRow(cum, sim, step, keysIdx !== null && i >= keysIdx, estimate));
-        interestSum += step.interest;
       }
     }
     return {
@@ -361,6 +360,7 @@
       if (!p.paid || p.kind !== 'cost' || !p.date) return;
       if (seen(p, hi) && !seen(p, lo)) costs += p.amount;
     });
+    d.properties.forEach(function (p) { p.interest.forEach(function (e) { var k = mIdx(e.month); if (k > lo && k <= hi) costs += e.amount; }); });   // typed loan interest is a cost too
     if (b < a) costs = -costs;
     var total = rb.total - ra.total;
     return {
@@ -424,7 +424,7 @@
     else { // no valid month given: everything recorded so far
       endIdx = 0;
       pays.forEach(function (p) { var k = p.paid ? payIdx(p) : null; if (k !== null && k > endIdx) endIdx = k; });
-      prop.values.concat(prop.loanBalances).forEach(function (e) { endIdx = Math.max(endIdx, mIdx(e.month)); });
+      prop.values.concat(prop.loanBalances, prop.interest).forEach(function (e) { endIdx = Math.max(endIdx, mIdx(e.month)); });
       if (prop.keysOn) endIdx = Math.max(endIdx, mIdx(prop.keysOn));
     }
     var s = propTimeline(prop, pays, endIdx, null).at(endIdx), paid = s.paidCash + s.paidCpf + s.paidLoan, issues = [];
@@ -437,7 +437,7 @@
     return {
       price: prop.price, paidCash: s.paidCash, paidCpf: s.paidCpf, paidLoan: s.paidLoan,
       toPay: Math.max(0, prop.price - paid), pctPaid: prop.price > 0 ? Math.round(paid / prop.price * 10000) / 100 : 0,
-      costs: s.costs, interest: roundCents(s.interestPaid), loanBalance: s.loanBal, worth: s.worth, schedule: schedule, issues: issues
+      costs: s.costs, interest: prop.interest.reduce(function (a, e) { return mIdx(e.month) <= endIdx ? a + e.amount : a; }, 0), loanBalance: s.loanBal, worth: s.worth, schedule: schedule, issues: issues
     };
   }
 

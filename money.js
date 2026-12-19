@@ -78,7 +78,7 @@ function parseAmount(text, o) {
 }
 function fmtField(c) {
   const neg = c < 0, a = Math.abs(c), d = Math.floor(a / 100), f = a % 100;
-  return (neg ? '\u2212' : '') + String(d).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '.' + pad2(f);
+  return (neg ? '\u2212' : '') + String(d).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (f ? '.' + pad2(f) : '');
 }
 function parsePct(text, lo, hi) {
   const s = String(text == null ? '' : text).trim().replace(/%$/, '').trim();
@@ -95,7 +95,7 @@ function wrapField(label, control, o) {
   const id = control.id, err = h('p', { class: 'status mo-err', id: id + '-e', role: 'alert' });
   const help = o.help ? h('p', { class: 'sec-note', id: id + '-h' }, o.help) : null;
   control.setAttribute('aria-describedby', [help ? id + '-h' : '', id + '-e'].filter(Boolean).join(' '));
-  return { el: h('div', { class: 'field' + (o.cls ? ' ' + o.cls : '') }, h('label', { for: id }, label), control, help, err), err, input: control };
+  return { el: h('div', { class: 'field' + (o.cls ? ' ' + o.cls : '') }, h('label', { for: id }, label), o.money ? h('div', { class: 'mo-money' }, h('span', { 'aria-hidden': 'true' }, '$'), control) : control, help, err), err, input: control };
 }
 function setErr(f, msg) { f.err.textContent = msg || ''; if (f.input) f.input.setAttribute('aria-invalid', msg ? 'true' : 'false'); return !msg; }
 function textField(label, o) {
@@ -111,7 +111,7 @@ function amountField(label, o) {
   o = o || {};
   const input = h('input', { type: 'text', id: nid('a'), inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false' });
   input.value = o.cents == null ? '' : fmtField(o.cents);
-  const f = wrapField(label, input, o);
+  const f = wrapField(label, input, Object.assign({ money: true }, o));
   f.read = () => {
     const r = parseAmount(input.value, o);
     if (!r.ok) { setErr(f, r.msg); return null; }
@@ -150,6 +150,14 @@ function selectField(label, options, value, o) {
   const f = wrapField(label, sel, o);
   f.read = () => sel.value;
   return f;
+}
+/* Two or three choices side by side. */
+function choiceField(label, options, value, o) {
+  o = o || {};
+  const name = nid('r'), radios = options.map(([v]) => { const r = h('input', { type: 'radio', name, id: name + v, value: v, class: 'sr-only' }); r.checked = v === value; return r; });
+  if (!radios.some(r => r.checked)) radios[0].checked = true;
+  const el = h('fieldset', { class: 'field' }, h('legend', null, label), h('div', { class: 'mo-seg' }, options.map(([v, text], i) => h('label', { for: name + v }, radios[i], h('span', null, text)))), o.help ? h('p', { class: 'sec-note' }, o.help) : null);
+  return { el, input: el, read: () => radios.find(r => r.checked).value };
 }
 function monthField(label, o) {
   o = o || {};
@@ -222,12 +230,11 @@ function openSheet(title, nodes, o) {
   const box = $('moSheet').firstElementChild;
   if (!sh.open || !o.keep) sh.from = document.activeElement;
   sh.onClose = o.onClose || null; sh.onData = o.onData || null;
-  box.replaceChildren(h('div', { class: 'sheet-head' }, h('h2', { id: 'moHead' }, title),
+  box.replaceChildren(h('div', { class: 'sheet-head' }, h('h2', { id: 'moHead', tabindex: '-1' }, title),
     h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: () => closeSheet() }, icon('x', 20))), ...nodes);
   $('moSheet').hidden = false; sh.open = true; H.syncInert();
   $('moSheet').scrollTop = 0;
-  const first = box.querySelector('input:not([type=hidden]):not([disabled]),select,textarea') || box.querySelector('.icon-btn');
-  if (first) first.focus();
+  $('moHead').focus();   // the dialog is announced, and no keyboard covers it before a field is chosen
 }
 function closeSheet(silent) {
   if (!sh.open) return;
@@ -239,8 +246,9 @@ function closeSheet(silent) {
   if (cb && !silent) cb();
 }
 function formEl(nodes, onSubmit) { return h('form', { novalidate: true, onsubmit: ev => { ev.preventDefault(); onSubmit(ev); } }, ...nodes); }
+const grid = (...els) => h('div', { class: 'mo-grid' }, ...els);
 function actions(...btns) { return h('div', { class: 'sheet-actions' }, ...btns); }
-const cancelBtn = label => h('button', { type: 'button', class: 'btn', onclick: () => closeSheet() }, label || 'Cancel');
+const cancelBtn = label => h('button', { type: 'button', class: 'btn mo-cancel', onclick: () => closeSheet() }, label || 'Cancel');
 const saveBtn = label => h('button', { type: 'submit', class: 'btn primary' }, label || 'Save');
 const sp = () => h('span', { class: 'spacer' });
 /* Runs a save with the buttons locked. fn returns true when it is done. */
@@ -563,13 +571,12 @@ function stepRow(x, kind) {
     h('span', { class: 'mo-num' }, usd(x.amount)), h('span', { class: 'mo-step-c' }, h('span', { class: 'mo-chip ' + (kind === 'done' ? 'up' : kind === 'next' ? 'next' : 'no') }, state)),
     h('button', { type: 'button', class: 'btn small quiet', 'aria-label': 'Edit ' + (x.label || 'payment'), onclick: () => openPaymentForm({ id: x.id }) }, 'Edit'));
 }
-/* Loan interest so far, worked out from the rate in Edit property. Without loan details there is nothing to work it out from. */
+/* Loan interest: what the owner has typed from the bank statements, one row for all of it. */
 function interestRow(p, r) {
-  const loan = p.loan, some = loan && r.interest > 0;
-  return h('li', { class: 'mo-step ' + (some ? 'done' : 'later') }, h('span', { class: 'mo-step-t' }, h('span', { class: 'mo-step-n' }, 'Loan interest'),
-    h('span', { class: 'muted' }, !loan ? 'Add your loan rate and term to see this' : some ? 'Estimate up to ' + monthLabel(M.now) + ', at ' + loan.ratePct + '% a year' : loan.ratePct > 0 ? 'Starts the month after your first bank loan payment' : 'No interest at 0% a year')),
-  loan ? h('span', { class: 'mo-num' }, usd(r.interest)) : null, h('span', { class: 'mo-step-c' }),
-  h('button', { type: 'button', class: 'btn small quiet', 'aria-label': loan ? 'Edit loan' : 'Add loan', onclick: () => openPropertyForm(p.id) }, loan ? 'Edit' : 'Add'));
+  const l = p.interest.filter(e => e.month <= M.now), some = l.length > 0, span = some ? monthLabel(l[0].month) + (l.length > 1 ? ' to ' + monthLabel(l[l.length - 1].month) : '') : '';
+  return h('li', { class: 'mo-step ' + (some ? 'done' : 'later') }, h('span', { class: 'mo-step-t' }, h('span', { class: 'mo-step-n' }, 'Loan interest'), h('span', { class: 'muted' }, some ? span : 'Add what your bank has charged')),
+    some ? h('span', { class: 'mo-num' }, usd(r.interest)) : null, h('span', { class: 'mo-step-c' }, some ? h('span', { class: 'mo-chip up' }, 'Paid') : null),
+    h('button', { type: 'button', class: 'btn small quiet', 'aria-label': (some ? 'Edit' : 'Add') + ' loan interest', onclick: () => openSeriesForm(p.id, 'interest') }, some ? 'Edit' : 'Add'));
 }
 
 /* Salary */
@@ -675,7 +682,7 @@ function openMonthForm(o) {
   }
   const d = o.draft || {};
   const monthF = monthField('Month', { value: o.month || d.month || curMonth() });
-  const asOfBox = h('div'), accBox = h('div', { class: 'mo-accts' }), info = h('p', { class: 'sec-note' }), total = h('p', { class: 'mo-total' });
+  const asOfBox = h('div', { class: 'mo-asof' }), accBox = h('div', { class: 'mo-accts' }), info = h('p', { class: 'sec-note' }), total = h('p', { class: 'mo-total' });
   const noteF = textField('Note (optional)', { max: 200, value: d.note || '' });
   const st = statusLine();
   const F = { month: '', rows: new Map(), asOf: null };
@@ -703,10 +710,10 @@ function openMonthForm(o) {
     let day = existing ? (existing.asOf || month + '-' + pad2(lastDayOf(month))) : maxDay;
     if (day > maxDay) day = maxDay;
     if (dd0 && dd0.asOf && dd0.month === month && dd0.asOf.slice(0, 7) === month && dd0.asOf <= maxDay) day = dd0.asOf;
-    F.asOf = dayField('Balances as of', { value: day, min: month + '-01', max: maxDay, help: 'Payments made after this date are counted next month.',
+    F.asOf = dayField('Balances as of', { value: day, min: month + '-01', max: maxDay, 
       minMsg: 'Choose a day in ' + monthLong(month) + '.', maxMsg: month === M.now ? 'Balances cannot be taken on a day that has not happened yet.' : 'Choose a day in ' + monthLong(month) + '.' });
     asOfBox.replaceChildren(F.asOf.el);
-    info.textContent = existing ? monthLabel(month) + ' is already recorded. You are editing it.' : prior ? 'Last month\u2019s balances are filled in. Change what has moved.' : 'Enter what each account holds.';
+    info.textContent = (existing ? monthLabel(month) + ' is already recorded. You are editing it.' : prior ? 'Last month\u2019s balances are filled in. Change what has moved.' : 'Enter what each account holds.') + ' Payments made after the date above are counted next month.';
     F.rows = new Map(); accBox.replaceChildren();
     const accts = openAccountsIn(month);
     GROUPS.forEach(([g, label]) => {
@@ -715,7 +722,7 @@ function openMonthForm(o) {
       list.forEach(a => {
         const typed = texts && texts[a.id] != null ? texts[a.id] : dv && dv[a.id] != null ? dv[a.id] : null;
         const start = existing ? existing.balances[a.id] : prior && prior.byAccount ? prior.byAccount[a.id] : undefined;
-        const f = amountField(a.name, { cents: typeof start === 'number' ? start : null, negative: g === 'cash' });
+        const f = amountField(a.name, { cents: typeof start === 'number' ? start : null, negative: g === 'cash', cls: 'mo-line' });
         if (typed != null) f.input.value = typed;
         f.onType = updateTotal; f.input.addEventListener('blur', updateTotal);
         F.rows.set(a.id, f); fs.append(f.el);
@@ -741,10 +748,10 @@ function openMonthForm(o) {
   const manage = btn('Add or change accounts', () => {
     const snap = { month: F.month, vals: texts(), note: noteF.input.value, asOf: F.asOf.input.value };
     openAccountsList({ back: () => openMonthForm({ draft: snap, keep: true }), keep: true });
-  }, 'small');
+  }, 'small quiet mo-left');
   const form = formEl([
-    monthF.el, info, asOfBox, accBox, manage, total, noteF.el, st.el,
-    actions(o.month ? del : null, sp(), cancelBtn(), saveB)
+    grid(monthF.el, asOfBox), info, accBox, manage, noteF.el, st.el,
+    actions(total, o.month ? del : null, sp(), cancelBtn(), saveB)
   ], async () => {
     const month = monthF.read(); if (!month) return;
     if (month > curMonth()) { setErr(monthF, 'Choose the current month or an earlier one.'); return; }
@@ -770,11 +777,11 @@ function openAccountsList(o) {
   const all = M.data.accounts.slice().sort(byOrder);
   GROUPS.forEach(([g, label]) => {
     const list = all.filter(a => a.group === g); if (!list.length) return;
-    nodes.push(h('div', { class: 'mo-group' }, h('h3', null, label), h('ul', { class: 'mo-list' }, list.map((a, i) => h('li', null,
+    nodes.push(h('div', { class: 'mo-group' }, h('h3', { class: 'mo-group-h' }, label), h('ul', { class: 'mo-list' }, list.map((a, i) => h('li', null,
       h('span', { class: 'mo-li-name' }, a.name, a.closedFrom ? h('span', { class: 'muted mo-sub-t' }, 'Closed from ' + monthLabel(a.closedFrom)) : null),
-      h('button', { type: 'button', class: 'btn small', 'aria-label': 'Move ' + a.name + ' up', disabled: i === 0, onclick: () => moveAccount(list, i, -1, o) }, '\u2191'),
-      h('button', { type: 'button', class: 'btn small', 'aria-label': 'Move ' + a.name + ' down', disabled: i === list.length - 1, onclick: () => moveAccount(list, i, 1, o) }, '\u2193'),
-      h('button', { type: 'button', class: 'btn small', 'aria-label': 'Edit ' + a.name, onclick: () => openAccountForm(a.id, { back: () => openAccountsList(o), keep: true }) }, 'Edit'))))));
+      list.length < 2 ? null : h('button', { type: 'button', class: 'btn small quiet', 'aria-label': 'Move ' + a.name + ' up', disabled: i === 0, onclick: () => moveAccount(list, i, -1, o) }, '\u2191'),
+      list.length < 2 ? null : h('button', { type: 'button', class: 'btn small quiet', 'aria-label': 'Move ' + a.name + ' down', disabled: i === list.length - 1, onclick: () => moveAccount(list, i, 1, o) }, '\u2193'),
+      h('button', { type: 'button', class: 'btn small quiet', 'aria-label': 'Edit ' + a.name, onclick: () => openAccountForm(a.id, { back: () => openAccountsList(o), keep: true }) }, 'Edit'))))));
   });
   if (!all.length) nodes.push(h('p', { class: 'muted' }, 'No accounts yet. Add the places where you keep money, such as a bank account or an investment account.'));
   nodes.push(actions(sp(), h('button', { type: 'button', class: 'btn', onclick: () => closeSheet() }, 'Done'), btn('Add an account', () => openAccountForm(null, { back: () => openAccountsList(o), keep: true }), 'primary')));
@@ -845,13 +852,13 @@ function openPropertyForm(id) {
   const keysOnF = dayField('Keys received on', { value: p ? p.keysOn : '', optional: true, help: 'Leave empty until you have the keys.' });
   const keysExpF = monthField('Keys expected in', { value: p ? p.keysExpected : '', blank: 'Not set' });
   const loanC = checkField('I have a bank loan', { checked: !!(p && p.loan) });
-  const rateF = pctField('Yearly interest rate (%)', { value: p && p.loan ? p.loan.ratePct : '', lo: 0, hi: 30 });
+  const rateF = pctField('Interest rate a year (%)', { value: p && p.loan ? p.loan.ratePct : '', lo: 0, hi: 30 });
   const termF = intField('Loan term in months', { value: p && p.loan ? p.loan.termMonths : '', lo: 1, hi: 600, help: 'For example, 300 for 25 years.' });
-  const loanBox = h('div', { class: 'mo-loan' }, rateF.el, termF.el);
+  const loanBox = h('div', { class: 'mo-loan' }, grid(rateF.el, termF.el), h('p', { class: 'sec-note' }, 'Used to work out your loan balance between bank statements.'));
   const showLoan = () => { loanBox.hidden = !loanC.input.checked; };
   loanC.input.addEventListener('change', showLoan); showLoan();
   const st = statusLine(), saveB = saveBtn('Save');
-  const form = formEl([nameF.el, priceF.el, bookF.el, keysOnF.el, keysExpF.el, loanC.el, loanBox, st.el, actions(sp(), cancelBtn(), saveB)], async () => {
+  const form = formEl([grid(nameF.el, priceF.el, bookF.el, keysExpF.el), keysOnF.el, loanC.el, loanBox, st.el, actions(sp(), cancelBtn(), saveB)], async () => {
     const name = nameF.read(), price = priceF.read(), booked = bookF.read(), keysOn = keysOnF.read(), keysExp = keysExpF.read();
     let rate = null, term = null;
     if (loanC.read()) { rate = rateF.read(); term = termF.read(); }
@@ -859,7 +866,7 @@ function openPropertyForm(id) {
     if (price.cents <= 0) { setErr(priceF, 'Enter the price of the property.'); return; }
     await guarded(st, [saveB], async () => {
       await savePath('properties', id || newId('h'), { name, price: price.cents, bookedOn: booked, keysOn, keysExpected: keysOn ? '' : keysExp, values: p ? p.values : [], loan: loanC.read() ? { ratePct: rate, termMonths: term } : null,
-        loanBalances: p ? p.loanBalances : [], payFrom: p ? p.payFrom : '' });
+        loanBalances: p ? p.loanBalances : [], interest: p ? p.interest : [], payFrom: p ? p.payFrom : '' });
       closeSheet(); return true;
     });
   });
@@ -870,16 +877,16 @@ function openPaymentForm(o) {
   const p = o.id ? M.data.payments.find(x => x.id === o.id) : null, prop = p ? p.propertyId : o.propertyId;
   const keep = o.keepFrom || {};
   const labelF = textField('Name', { max: 60, value: p ? p.label : '', required: true, reqMsg: 'Name this payment, for example Stage 2.' });
-  const kindF = selectField('What is it?', [['price', 'Part of the price'], ['cost', 'A cost, such as stamp duty or fees']], p ? p.kind : keep.kind || 'price');
+  const kindF = choiceField('What is it?', [['price', 'Part of the price'], ['cost', 'A cost']], p ? p.kind : keep.kind || 'price', { help: 'Costs are stamp duty, legal fees and the like. They do not count towards the price.' });
   const amtF = amountField('Amount', { cents: p ? p.amount : null });
-  const srcF = selectField('Paid from', [['cash', 'Cash'], ['cpf', 'CPF'], ['loan', 'Bank loan']], p ? p.source : keep.source || 'cash');
-  const paidF = selectField('Status', [['no', 'Expected'], ['yes', 'Paid']], p ? (p.paid ? 'yes' : 'no') : keep.paid || 'no');
+  const srcF = choiceField('Paid from', [['cash', 'Cash'], ['cpf', 'CPF'], ['loan', 'Bank loan']], p ? p.source : keep.source || 'cash');
+  const paidF = choiceField('Status', [['no', 'Expected'], ['yes', 'Paid']], p ? (p.paid ? 'yes' : 'no') : keep.paid || 'no');
   const dateF = dayField('Date paid', { value: p ? p.date : '', max: dayNow(), maxMsg: 'Choose a day that has happened.', optional: true, help: 'A payment marked as paid without a date is not counted yet.' });
   const dueF = monthField('Expected in', { value: p ? p.due : keep.due || '', blank: 'Not set' });
   const sync = () => { dateF.el.hidden = paidF.read() !== 'yes'; dueF.el.hidden = paidF.read() === 'yes'; };
   paidF.input.addEventListener('change', sync); sync();
   const st = statusLine(); if (keep.msg) st.set(keep.msg, true);
-  const saveB = saveBtn('Save'), againB = h('button', { type: 'button', class: 'btn' }, 'Save and add another');
+  const saveB = saveBtn('Save'), againB = h('button', { type: 'button', class: 'btn quiet mo-again' }, 'Save and add another');
   const collect = () => {
     const label = labelF.read(), amt = amtF.read(), date = paidF.read() === 'yes' ? dateF.read() : '', due = paidF.read() === 'yes' ? '' : dueF.read();
     if (label == null || amt == null || date == null || due == null) return null;
@@ -898,23 +905,45 @@ function openPaymentForm(o) {
     });
   };
   againB.addEventListener('click', () => doSave(true));
-  const form = formEl([labelF.el, kindF.el, amtF.el, srcF.el, paidF.el, dateF.el, dueF.el, st.el, actions(p ? del : null, sp(), cancelBtn(), p ? null : againB, saveB)], () => doSave(false));
+  const form = formEl([kindF.el, grid(labelF.el, amtF.el), srcF.el, paidF.el, dateF.el, dueF.el, st.el, actions(p ? del : againB, sp(), cancelBtn(), saveB)], () => doSave(false));
   openSheet(p ? 'Edit payment' : 'Add payment', [form], { keep: !!o.keep });
 }
+/* A list of months with an amount each: market estimates, loan balances, loan interest. */
+const SERIES = {
+  values: { key: 'value', title: 'Market estimates', label: 'Estimated value', note: 'Add what the property is worth, month by month. After you get the keys, Altitude counts the latest estimate.' },
+  loanBalances: { key: 'balance', title: 'Loan balances', label: 'Balance', note: 'Type the balance from your bank statement. Altitude uses the latest one.' },
+  interest: { key: 'amount', title: 'Loan interest', label: 'Interest paid', total: true, past: true, note: 'Type the interest from your bank statement. You can enter it month by month, or a whole year in one row.' }
+};
+const addMonths = (m, n) => { const i = +m.slice(0, 4) * 12 + +m.slice(5, 7) - 1 + n; return Math.floor(i / 12) + '-' + pad2(i % 12 + 1); };
 function openSeriesForm(propId, field) {
   const p = M.data.properties.find(x => x.id === propId); if (!p) return;
-  const values = field === 'values', key = values ? 'value' : 'balance';
-  const rows = [], list = h('div', { class: 'mo-rows' }), st = statusLine(), saveB = saveBtn('Save');
-  const addRow = e => {
-    const m = monthField('Month', { value: e ? e.month : curMonth() }), a = amountField(values ? 'Estimated value' : 'Balance', { cents: e ? e[key] : null });
-    const row = { m, a, el: h('div', { class: 'mo-row' }, m.el, a.el, h('button', { type: 'button', class: 'btn small danger', onclick: () => { rows.splice(rows.indexOf(row), 1); row.el.remove(); } }, 'Remove')) };
-    rows.push(row); list.append(row.el);
+  const S = SERIES[field], key = S.key, rows = [], list = h('div', { class: 'mo-rows' }), st = statusLine(), saveB = saveBtn('Save'), total = S.total ? h('p', { class: 'mo-total' }) : null;
+  const sum = () => {
+    if (!total) return;
+    const l = rows.map(r => parseAmount(r.a.input.value)), ok = l.every(r => r.ok);
+    total.textContent = !rows.length ? 'No interest entered' : ok ? 'Total ' + usd(l.reduce((s, r) => s + r.cents, 0)) : 'Enter every amount to see the total.'; total.className = 'mo-total' + (ok && rows.length ? '' : ' muted');
   };
-  (p[field] || []).slice().sort((x, y) => x.month < y.month ? -1 : 1).forEach(addRow);
-  const form = formEl([h('p', { class: 'sec-note' }, values ? 'Add what the property is worth, month by month. After you get the keys, Altitude counts the latest estimate.' : 'Type the balance from your bank statement. Altitude uses the latest one.'),
-    list, btn('Add a row', () => addRow(null), 'small'), st.el, actions(sp(), cancelBtn(), saveB)], async () => {
+  /* a new row takes the month after the last one, or the latest free month */
+  const nextMonth = () => {
+    const used = rows.map(r => /^\d{4}$/.test(r.m.yr.value) && r.m.sel.value ? r.m.yr.value + '-' + pad2(r.m.sel.value) : ''), last = used[used.length - 1];
+    let m = last ? addMonths(last, 1) : curMonth();
+    if (m > curMonth() || used.includes(m)) { m = curMonth(); while (used.includes(m)) m = addMonths(m, -1); }
+    return m;
+  };
+  const addRow = e => {
+    const m = monthField('Month', { value: e ? e.month : nextMonth() }), a = amountField(S.label, { cents: e ? e[key] : null });
+    const row = { m, a, el: h('div', { class: 'mo-row' }, m.el, a.el, h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Remove this row', onclick: () => { rows.splice(rows.indexOf(row), 1); row.el.remove(); sum(); } }, icon('x', 18))) };
+    a.onType = sum; rows.push(row); list.append(row.el); sum(); return row;
+  };
+  p[field].forEach(addRow); if (!rows.length) addRow(null);
+  const form = formEl([h('p', { class: 'sec-note' }, S.note), h('div', { class: 'mo-rowhead', 'aria-hidden': 'true' }, h('span', null, 'Month'), h('span', null, 'Year'), h('span', null, S.label)),
+    list, btn('Add a row', () => addRow(null).a.input.focus(), 'small quiet mo-left'), st.el, actions(total, sp(), cancelBtn(), saveB)], async () => {
     const out = []; let bad = false;
-    rows.forEach(r => { const m = r.m.read(), a = r.a.read(); if (m == null || a == null || a.blank) { bad = true; return; } out.push({ month: m, [key]: a.cents }); });
+    rows.forEach(r => {
+      const m = r.m.read(), a = r.a.read(); if (m == null || a == null || a.blank) { bad = true; return; }
+      if (S.past && m > curMonth()) { setErr(r.m, 'Choose the current month or an earlier one.'); bad = true; return; }
+      out.push({ month: m, [key]: a.cents });
+    });
     if (bad) return;
     if (new Set(out.map(x => x.month)).size !== out.length) { st.set('Each month can only appear once.'); return; }
     out.sort((x, y) => x.month < y.month ? -1 : 1);
@@ -923,17 +952,17 @@ function openSeriesForm(propId, field) {
       await savePath('properties', p.id, rec); closeSheet(); return true;
     });
   });
-  openSheet(values ? 'Market estimates' : 'Loan balances', [form]);
+  openSheet(S.title, [form]);
 }
 
 /* ---------- pay and bonuses ---------- */
 function openSalaryForm(id) {
   const s = id ? M.data.salary.find(x => x.id === id) : null;
-  const fromF = monthField('From', { value: s ? s.from : '' }), titleF = textField('Role', { max: 60, value: s ? s.title : '', placeholder: 'Associate Vice President' });
+  const fromF = monthField('From', { value: s ? s.from : '' }), titleF = textField('Role', { max: 60, value: s ? s.title : '', placeholder: 'For example, Manager' });
   const amtF = amountField('Monthly base pay', { cents: s ? s.monthly : null }), noteF = textField('Note (optional)', { max: 200, value: s ? s.note : '' });
   const st = statusLine(), saveB = saveBtn('Save'), del = h('button', { type: 'button', class: 'btn danger' }, 'Delete');
   del.addEventListener('click', async () => { closeSheet(); await removeRecord('salary', s.id, 'Pay record deleted.').catch(() => {}); });
-  const form = formEl([fromF.el, titleF.el, amtF.el, noteF.el, st.el, actions(s ? del : null, sp(), cancelBtn(), saveB)], async () => {
+  const form = formEl([grid(fromF.el, amtF.el), titleF.el, noteF.el, st.el, actions(s ? del : null, sp(), cancelBtn(), saveB)], async () => {
     const from = fromF.read(), amt = amtF.read();
     if (from == null || amt == null) return;
     await guarded(st, [saveB], async () => { await savePath('salary', id || newId('s'), { from, title: titleF.read() || '', monthly: amt.cents, note: noteF.read() || '' }); closeSheet(); return true; });
@@ -943,10 +972,10 @@ function openSalaryForm(id) {
 function openBonusForm(id) {
   const b = id ? M.data.bonuses.find(x => x.id === id) : null;
   const monthF = monthField('Paid in', { value: b ? b.paidOn : '' }), amtF = amountField('Amount', { cents: b ? b.amount : null });
-  const kindF = selectField('Paid as', [['cash', 'Cash'], ['shares', 'Shares']], b ? b.kind : 'cash'), noteF = textField('Note (optional)', { max: 200, value: b ? b.note : '' });
+  const kindF = choiceField('Paid as', [['cash', 'Cash'], ['shares', 'Shares']], b ? b.kind : 'cash'), noteF = textField('Note (optional)', { max: 200, value: b ? b.note : '' });
   const st = statusLine(), saveB = saveBtn('Save'), del = h('button', { type: 'button', class: 'btn danger' }, 'Delete');
   del.addEventListener('click', async () => { closeSheet(); await removeRecord('bonuses', b.id, 'Bonus deleted.').catch(() => {}); });
-  const form = formEl([monthF.el, amtF.el, kindF.el, noteF.el, st.el, actions(b ? del : null, sp(), cancelBtn(), saveB)], async () => {
+  const form = formEl([grid(monthF.el, amtF.el), kindF.el, noteF.el, st.el, actions(b ? del : null, sp(), cancelBtn(), saveB)], async () => {
     const paidOn = monthF.read(), amt = amtF.read();
     if (paidOn == null || amt == null) return;
     await guarded(st, [saveB], async () => { await savePath('bonuses', id || newId('b'), { paidOn, amount: amt.cents, kind: kindF.read(), note: noteF.read() || '' }); closeSheet(); return true; });

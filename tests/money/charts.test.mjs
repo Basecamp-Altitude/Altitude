@@ -209,18 +209,26 @@ test('salary: the chosen year is the pressed one, the change is said and shown',
   assert.ok(svg.includes('>+20.0%<') && svg.includes('>\u22128.3%<') && svg.includes('up 20%') && svg.includes('down 8.3%'));
 });
 
-test('salary: an arrow for each role, on the years of the bars, names inside and apart', () => {
-  const at = [['2018-04', 'Trainee'], ['2019-01', 'Analyst'], ['2020-01', 'Analyst'], ['2021-07', 'Senior Analyst with a long name'], ['2025-01', 'Manager']];
-  const years = [2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025].map((year) => ({ year, base: 100 }));
-  for (const w of [254, 280, 324, 390, 740, 1070]) {
-    const r = C.salary({ earnings: { years, steps: at.map(([from, title], i) => ({ from, title, to: '', monthly: 10 + i })) }, width: w });
-    const rows = [...r.svg.matchAll(/data-l="([-\d.]+)" data-r="([-\d.]+)" data-a="([\d.]+)" data-b="([\d.]+)" data-k="(\d)">([^<]+)</g)].map((m) => [...m.slice(1, 6).map(Number), m[6]]);
-    assert.deepEqual(rows.map((q) => q[5]), ['Trainee', 'Analyst', 'Senior Analyst with a long name', 'Manager'], 'a raise in the same role adds no arrow');
-    for (const [l, e, a, b] of rows) assert.ok(l >= 0 && e <= w && b > a && l < b && e > a, 'inside and over its own arrow ' + w);
-    for (let i = 1; i < 4; i++) assert.ok(rows[i - 1][3] <= rows[i][2], 'one role ends where the next starts ' + w);
-    rows.forEach((p, i) => rows.slice(i + 1).forEach((q) => assert.ok(p[4] !== q[4] || Math.max(p[1], p[3]) <= Math.min(q[0], q[2]), 'apart on one row ' + w)));
-    if (w >= 1000) assert.ok(rows.every((q) => q[4] === 0), 'one line where there is room');
-    assert.ok(!bad.test(r.svg));
+test('salary: the roles are one line of arrows, with every name inside, apart and in order', () => {
+  const sets = {
+    few: [['2018-04', 'Trainee'], ['2019-01', 'Analyst'], ['2020-01', 'Analyst'], ['2021-07', 'Senior Analyst'], ['2025-01', 'Manager']],
+    short: [['2017-03', 'Contract'], ['2017-11', 'Analyst'], ['2020-01', 'Associate'], ['2022-01', 'Senior Associate'], ['2024-01', 'AVP'], ['2026-01', 'VP']],
+    many: Array.from({ length: 30 }, (_, k) => [(2017 + Math.floor(k / 3)) + '-0' + (1 + k % 3 * 3), 'Regional Vice President number ' + k])
+  };
+  const years = Array.from({ length: 10 }, (_, k) => ({ year: 2017 + k, base: 100 }));
+  for (const [set, at] of Object.entries(sets)) for (const w of [254, 280, 324, 390, 740, 1070]) {
+    const { svg } = C.salary({ earnings: { years, steps: at.map(([from, title], k) => ({ from, title, to: '', monthly: 10 + k })) }, width: w }), say = set + ' ' + w;
+    const arrows = [...svg.matchAll(/class="mc-role" data-a="([\d.]+)" data-b="([\d.]+)"/g)].map((m) => [+m[1], +m[2]]);
+    assert.equal(arrows.length, new Set(at.map((q) => q[1])).size, 'a raise in the same role adds no arrow ' + say);
+    for (let k = 1; k < arrows.length; k++) assert.ok(arrows[k - 1][1] <= arrows[k][0] + 1.1, 'one after the other ' + say);
+    assert.equal(new Set([...svg.matchAll(/class="mc-role".*?<path d="M[\d.]+ ([\d.]+) H/g)].map((m) => m[1])).size, 1, 'one line ' + say);
+    const names = [...new Map([...svg.matchAll(/class="mc-role-n"[^>]* data-l="([\d.]+)" data-r="([\d.]+)">/g)].map((m) => [m[1], [+m[1], +m[2]]])).values()];
+    for (const [l, r] of names) assert.ok(l >= 0 && r <= w, 'inside ' + say);
+    for (let k = 1; k < names.length; k++) assert.ok(names[k][0] - names[k - 1][1] >= 5, 'apart ' + say);
+    if (set !== 'many') { assert.equal(names.length, arrows.length, say); if (w >= 324) assert.ok(!svg.includes('\u2026'), 'in full ' + say); }
+    if (w >= 740 && set !== 'many') names.forEach(([l, r], k) => assert.ok(l < arrows[k][1] && r > arrows[k][0], 'over its own arrow ' + say));
+    if (set === 'short') for (const [, s] of svg.matchAll(/class="mc-role-n"[^>]*>([^<]+)</g)) assert.ok(s.endsWith('\u2026') || ['Contract', 'Analyst', 'Associate', 'Senior', 'Senior Associate', 'AVP', 'VP'].includes(s), 'a shortened name says so: ' + s);
+    assert.ok(!bad.test(svg), say);
   }
   assert.ok(!C.salary({ earnings: { years, steps: [{ from: '2018-04', title: '', monthly: 5 }] }, width: 390 }).svg.includes('mc-role'));
   assert.ok(!C.salary({ earnings: { years, steps: [{ from: '2018-04', title: '<b>x', monthly: 5 }] }, width: 390 }).svg.includes('<b>'));

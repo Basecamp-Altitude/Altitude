@@ -93,7 +93,7 @@ body.mo-on section[aria-labelledby="chartH"]{display:none!important}
 .mo-chg{min-width:84px;display:flex;justify-content:flex-end}
 .mo-group{display:flex;flex-direction:column}
 /* the group is the strong line, its accounts are lighter in weight; its total is under "What it is made of" */
-.mo-card .mo-group-h{margin:0;padding-bottom:8px;border-bottom:2px solid var(--line);font:700 15px/1.4 var(--font-body);color:var(--ink)}
+.mo-card .mo-group-h,#moSheet .mo-group-h{margin:0;padding-bottom:8px;border-bottom:2px solid var(--line);font:700 15px/1.4 var(--font-body);color:var(--ink)}
 .mo-group-h+.mo-list .mo-num{font-weight:500}
 .mo-foot{justify-content:flex-start;margin-left:-8px}
 .mo-empty{display:flex;flex-direction:column;gap:12px;align-items:flex-start}
@@ -137,14 +137,26 @@ body.mo-on section[aria-labelledby="chartH"]{display:none!important}
 .mo-pass input{flex:1 1 auto;min-width:0}
 .mo-show{flex:none;min-width:64px}
 .mo-err{margin:0}
-.mo-total{font:600 16px var(--font-body);font-variant-numeric:tabular-nums;margin:0;padding:10px 12px;border-radius:10px;background:var(--band)}
-.mo-total.muted{font-weight:400}
-.mo-grp{border:0;padding:0;margin:0 0 12px;display:flex;flex-direction:column;gap:10px;min-width:0}
-.mo-grp legend{font:700 14px var(--font-display);padding:0 0 4px}
-.mo-accts{display:flex;flex-direction:column}
-.mo-rows{display:flex;flex-direction:column;gap:14px}
-.mo-row{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--line);border-radius:12px}
-.mo-row .btn{align-self:flex-start}
+.mo-total{flex:0 0 100%;font:700 16px var(--font-body);font-variant-numeric:tabular-nums;margin:0 0 4px}
+.mo-total.muted{font-weight:400;font-size:14px}
+/* balances: one line for each account, name left and amount right, under the same headings as the Accounts card */
+.mo-accts{display:flex;flex-direction:column;gap:18px}
+.mo-grp{border:0;padding:0;margin:0;display:flex;flex-direction:column;min-width:0}
+.mo-grp legend{width:100%;font:700 15px/1.4 var(--font-body);padding:0 0 8px;border-bottom:2px solid var(--line)}
+.mo-grp .sec-note{padding-top:8px}
+#moSheet .mo-line{display:grid;grid-template-columns:minmax(0,1fr) 168px;align-items:center;gap:0 12px;padding:8px 0;border-bottom:1px solid var(--line)}
+#moSheet .mo-line:last-child{border-bottom:0}
+#moSheet .field.mo-line>label:not(.check){font-size:15px;font-weight:400;overflow-wrap:anywhere}
+.mo-line .mo-err{grid-column:1/-1;text-align:right}
+.mo-line .mo-money input{text-align:right}
+/* months with an amount each: one line for each, the names once on top */
+.mo-rows{display:flex;flex-direction:column;gap:8px}
+.mo-row,.mo-rowhead{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,2fr) 40px;gap:0 8px;align-items:start}
+.mo-rowhead{grid-template-columns:minmax(0,.95fr) minmax(0,.95fr) minmax(0,2fr) 40px;font-size:13px;font-weight:600;margin-bottom:-8px}
+.mo-row .field{gap:0}
+.mo-row .field>label,.mo-row .field>legend{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.mo-row .row2{gap:8px}
+.mo-row .icon-btn{width:40px;height:44px;color:var(--muted)}
 .mo-close{display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid var(--line);border-radius:12px}
 .mo-close p{margin:0}
 .mo-loan{display:flex;flex-direction:column;gap:12px}
@@ -154,7 +166,41 @@ fieldset.field legend{font-size:13px;font-weight:600;padding:0 0 6px}
 .btn.small.danger,.btn.danger{color:var(--down)}
 .sheet .btn:disabled{opacity:.55}
 
+/* every Wealth form: fields that belong together side by side, choices as buttons, dollars marked, the buttons always in view */
+#moSheet .sheet{max-width:560px;padding-bottom:0}
+#moHead:focus{outline:none}
+.mo-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px 12px;align-items:start}
+#moSheet .field>label:not(.check),#moSheet fieldset.field>legend{font-size:14px;font-weight:600}
+#moSheet input:not([type=checkbox]):not([type=radio]):not([type=file]),#moSheet select{min-height:46px;font-size:16px}
+#moSheet :is(input,select):focus-visible{outline:2px solid var(--focus);outline-offset:-1px}
+#moSheet select{-webkit-appearance:none;appearance:none;padding-right:32px;background:var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%237A8797' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E") right 12px center no-repeat}
+.mo-money{position:relative}
+.mo-money>span{position:absolute;left:13px;top:0;height:46px;display:flex;align-items:center;font-size:16px;color:var(--muted);pointer-events:none}
+#moSheet .mo-money input{padding-left:28px;font-variant-numeric:tabular-nums}
+.mo-seg{display:flex;gap:4px;padding:4px;border-radius:12px;background:var(--seg)}
+.mo-seg label{position:relative;flex:1 1 0;min-width:0;cursor:pointer}
+.mo-seg span{display:flex;align-items:center;justify-content:center;min-height:40px;padding:4px 8px;border-radius:9px;font-size:15px;font-weight:500;text-align:center;color:var(--muted)}
+.mo-seg input:checked+span{background:var(--seg-on);color:var(--ink);font-weight:600;box-shadow:0 1px 3px rgba(15,23,32,.16)}
+.mo-seg input:focus-visible+span{outline:2px solid var(--focus);outline-offset:1px}
+.mo-left{align-self:flex-start;margin-left:-8px}
+#moSheet form>.sheet-actions:last-child,#moSheet .sheet>.sheet-actions:last-child{position:sticky;bottom:calc(-1*max(16px,env(safe-area-inset-bottom,0px)));z-index:1;margin:4px -20px 0;padding:14px 20px;border-top:1px solid var(--line);border-radius:0 0 16px 16px;background:var(--surface)}
+#moSheet form>.sheet-actions .btn.primary{min-width:104px}
+#moSheet .btn.danger:not(.small){border-color:transparent;background:transparent;padding-left:8px;padding-right:8px}
+.mo-again{margin-left:-8px;padding-left:8px;padding-right:8px}
+@media (max-width:480px){
+  .mo-grid{grid-template-columns:minmax(0,1fr)}
+  #moSheet .mo-line{grid-template-columns:minmax(0,1fr) 146px}
+  .mo-again~.mo-cancel{display:none}   /* the cross closes it: three buttons do not fit one line */
+  .mo-row,.mo-rowhead{gap:0 6px}
+  .mo-row{grid-template-columns:minmax(0,148px) minmax(0,1fr) 36px}
+  .mo-rowhead{grid-template-columns:71px 71px minmax(0,1fr) 36px}
+  .mo-row .row2{gap:6px}
+  #moSheet .mo-row select{padding:10px 20px 10px 9px;background-position:right 7px center}
+  #moSheet .mo-row .row2 input{padding:10px 9px}
+  .mo-row .icon-btn{width:36px}
+}
+
 /* forms inside cards and sheets: even spacing between fields, notes and buttons */
-.mo-card form,#moSheet form{display:flex;flex-direction:column;gap:14px}
+.mo-card form,#moSheet form{display:flex;flex-direction:column;gap:18px}
 .mo-card form .sec-note,#moSheet form .sec-note{margin:0}
 .mo-card form .status:empty{display:none}

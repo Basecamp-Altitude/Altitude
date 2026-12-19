@@ -121,15 +121,22 @@ test('repayment matches the standard annuity formula, and the loan ends at exact
     properties: [prop('p', { price: B, loan: { ratePct: 5, termMonths: n }, payFrom: 'c' })],
     payments: [pay('a', { date: '2025-01-10', amount: B, source: 'loan', accountId: '' })]
   });
-  // Balance and interest after 3 months from a plain loop
-  let bal = B, paid = 0; for (let i = 0; i < 3; i++) { paid += bal * r; bal -= P - bal * r; }
+  // Balance after 3 months from a plain loop
+  let bal = B; for (let i = 0; i < 3; i++) bal -= P - bal * r;
   assert.equal(C.property(d, 'p', '2025-04').loanBalance, Math.round(bal));
-  assert.equal(C.property(d, 'p', '2025-04').interest, Math.round(paid));
-  assert.equal(C.property(d, 'p', '2025-01').interest, 0);                          // none in the month the loan starts
-  assert.equal(C.property(d, 'p', '2026-01').interest, Math.round(P * n - B));       // whole term: all repayments less the loan
-  assert.equal(C.property(d, 'p', '2030-01').interest, Math.round(P * n - B));       // and nothing after it is paid off
+  assert.equal(C.property(d, 'p', '2025-04').interest, 0);   // interest is never worked out, only typed
   // Paid off at the end of the term
   assert.equal(C.property(d, 'p', '2026-01').loanBalance, 0);
+});
+
+test('loan interest is what was typed: up to the month, a cost in the change, checked like the other lists', () => {
+  const interest = [{ month: '2025-02', amount: 1000 }, { month: '2025-04', amount: 2500 }, { month: 'x', amount: 5 }, { month: '2025-05', amount: '9' }];
+  const d = data({ accounts: [acct('c')], months: [month('2025-01', { c: 9000 }), month('2025-03', { c: 8000 }), month('2025-04', { c: 5500 })], properties: [prop('p', { interest })] });
+  assert.deepEqual(C.clean(d).data.properties[0].interest, interest.slice(0, 2));
+  assert.deepEqual(C.clean(data({ properties: [prop()] })).data.properties[0].interest, []);        // a record from before
+  assert.deepEqual(['2025-01', '2025-02', '2025-04', '2026-01'].map((m) => C.property(d, 'p', m).interest), [0, 1000, 3500, 3500]);
+  const ch = (a, b) => { const c = C.change(d, a, b); return [c.total, c.costs, c.other]; };
+  assert.deepEqual(ch('2025-01', '2025-03'), [-1000, 1000, 0]); assert.deepEqual(ch('2025-03', '2025-04'), [-2500, 2500, 0]); assert.deepEqual(ch('2025-01', '2025-04'), [-3500, 3500, 0]);
 });
 
 test('0% interest with staged loan payments: balance / remaining months, recalculated after each payment', () => {

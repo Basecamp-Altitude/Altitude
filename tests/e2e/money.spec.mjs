@@ -125,8 +125,8 @@ dev('first use: passphrase, accounts, first month, second month filled in, overv
   await page.getByRole('button', { name: 'Update balances' }).first().click();
   await sheet(page).getByLabel('Month, month').selectOption(String(+second.slice(5)));
   await sheet(page).getByLabel('Month, year').fill(second.slice(0, 4));
-  await expect(sheet(page).getByLabel('Everyday')).toHaveValue('12,300.00');
-  await expect(sheet(page).getByLabel('Brokerage')).toHaveValue('48,700.00');
+  await expect(sheet(page).getByLabel('Everyday')).toHaveValue('12,300');
+  await expect(sheet(page).getByLabel('Brokerage')).toHaveValue('48,700');
   await expect(sheet(page).getByText('Last month\u2019s balances are filled in. Change what has moved.')).toBeVisible();
   await sheet(page).getByLabel('Brokerage').fill('49,700');
   await expect(sheet(page).getByText('Total $62,000, up $1,000')).toBeVisible();
@@ -402,8 +402,8 @@ test.describe('forms', () => {
     await page.getByRole('button', { name: 'Update balances' }).first().click();
     const f = sheet(page).getByLabel('Everyday'), err = sheet(page).locator('#' + await sheet(page).getByLabel('Everyday').getAttribute('id') + '-e');
     const table = [
-      ['1,234.50', '1,234.50', ''], ['$1 234', '1,234.00', ''], ['1234', '1,234.00', ''], ['0', '0.00', ''], ['0.1', '0.10', ''], ['1234.5', '1,234.50', ''], ['\u22125', '\u22125.00', ''],
-      ['-1,000', '\u22121,000.00', ''],
+      ['1,234.50', '1,234.50', ''], ['$1 234', '1,234', ''], ['1234.00', '1,234', ''], ['0', '0', ''], ['0.1', '0.10', ''], ['1234.5', '1,234.50', ''], ['\u22125', '\u22125', ''],
+      ['-1,000', '\u22121,000', ''],
       ['12,34', null, 'Check the commas'], ['1,2345', null, 'Check the commas'], ['1.234', null, 'at most two decimal places'], ['abc', null, 'Use digits only'], ['1e3', null, 'Use digits only'],
       ['', null, 'Enter an amount, or 0.'], ['1.2.3', null, 'Use digits only'], ['99999999999999', null, 'too large'], ['$', null, 'Use digits only'], ['.5', null, 'Use digits only']
     ];
@@ -428,9 +428,9 @@ test.describe('forms', () => {
     await page.getByRole('button', { name: 'Update balances' }).first().click();
     const cur = monthAgo(0), today = new Date().toISOString().slice(0, 10);
     const day = sheet(page).getByLabel('Balances as of');
-    await expect(sheet(page).getByText('Payments made after this date are counted next month.')).toBeVisible();
+    await expect(sheet(page).getByText('Payments made after the date above are counted next month.')).toBeVisible();
     await expect(sheet(page).getByText('is already recorded. You are editing it.')).toBeVisible();
-    await expect(sheet(page).getByLabel('Everyday')).toHaveValue('14,800.00');   // the stored value, not an empty form
+    await expect(sheet(page).getByLabel('Everyday')).toHaveValue('14,800');   // the stored value, not an empty form
     await expect(day).toHaveAttribute('min', cur + '-01');
     // an earlier month defaults to its last day
     const prev = monthAgo(2);
@@ -506,12 +506,12 @@ test.describe('forms', () => {
     await page.getByRole('button', { name: 'Add payment' }).click();
     await sheet(page).getByLabel('Name').fill('Stage A');
     await sheet(page).getByLabel('Amount').fill('50,000');
-    await sheet(page).getByLabel('Paid from').selectOption('loan');
+    await sheet(page).getByText('Bank loan', { exact: true }).click();
     await sheet(page).getByLabel('Expected in, month').selectOption('12');
     await sheet(page).getByLabel('Expected in, year').fill(String(new Date().getFullYear() + 3));
     await sheet(page).getByRole('button', { name: 'Save and add another' }).click();
     await expect(sheet(page).getByText('Saved. Add the next payment.')).toBeVisible();
-    await expect(sheet(page).getByLabel('Paid from')).toHaveValue('loan');
+    await expect(sheet(page).getByRole('radio', { name: 'Bank loan' })).toBeChecked();
     await expect(sheet(page).getByLabel('Name')).toHaveValue('');
     await sheet(page).getByLabel('Name').fill('Stage B');
     await sheet(page).getByLabel('Amount').fill('50,000');
@@ -556,17 +556,20 @@ test.describe('the four views', () => {
     await expect(page.locator('.mo-step .mo-chip.next')).toBeVisible();
     await expect(page.locator('.mc-prop')).toContainText('5.00%');
     await expect(page.getByText('Already spent, loan interest included. Not counted in net worth.')).toBeVisible();
-    // loan interest: nothing before the first bank loan payment, then an estimate that is part of the total, and a way to add the loan
+    // loan interest is typed, never worked out: nothing at first, then one row with its total, part of the costs
     const row = page.locator('.mo-step').filter({ hasText: 'Loan interest' }), total = page.locator('.mo-card').filter({ has: page.getByRole('heading', { name: 'Costs' }) }).locator('.mo-num').first();
-    await expect(row).toContainText('Starts the month after your first bank loan payment'); await expect(row).toContainText('$0'); await expect(total).toHaveText('$40,000');
-    const set = fields => page.evaluate(async ([path, f]) => { const id = path.split('/')[1], m = window.__money, { id: _, ...old } = m.list(path.split('/')[0]).find(x => x.id === id); await m.set(path, { ...old, ...f }); }, fields);
-    await set(['payments/y3', { paid: true, date: dayIn(1), due: '' }]);                    // $100,000 at 3.5%: one month is $291.67
-    await expect(row).toContainText('at 3.5% a year'); await expect(row).toContainText('$292'); await expect(total).toHaveText('$40,292');
-    await set(['properties/h1', { loan: null }]);
-    await expect(row).toContainText('Add your loan rate and term'); await expect(total).toHaveText('$40,000');
-    await row.getByRole('button', { name: 'Add loan' }).click(); await expect(sheet(page).getByLabel('I have a bank loan')).toBeVisible(); await page.keyboard.press('Escape');
+    await expect(row).toContainText('Add what your bank has charged'); await expect(total).toHaveText('$40,000');
+    await row.getByRole('button', { name: 'Add loan interest' }).click();
+    await sheet(page).getByLabel('Interest paid').fill('300.50'); await sheet(page).getByRole('button', { name: 'Add a row' }).click();
+    await expect(sheet(page).getByLabel('Interest paid').nth(1)).toBeFocused(); await page.keyboard.type('200');        // the second row takes another month by itself
+    await expect(sheet(page).getByText('Total $501', { exact: true })).toBeVisible();
+    await sheet(page).getByRole('button', { name: 'Save' }).click(); await expect(sheet(page)).toBeHidden();
+    await expect(row).toContainText('$501'); await expect(total).toHaveText('$40,501');
+    const kept = await page.evaluate(() => window.__money.list('properties')[0]); expect(kept.interest.map(e => e.amount).sort()).toEqual([20000, 30050]); expect(kept.price).toBe(100000000);
+    await page.getByRole('button', { name: 'Edit property' }).click(); await sheet(page).getByRole('button', { name: 'Save' }).click(); await expect(row).toContainText('$501');   // other edits keep it
+    await row.getByRole('button', { name: 'Edit loan interest' }).click(); for (const i of [0, 1]) await sheet(page).getByRole('button', { name: 'Remove this row' }).first().click();
+    await sheet(page).getByRole('button', { name: 'Save' }).click(); await expect(total).toHaveText('$40,000');
     await page.getByRole('button', { name: 'Market estimates' }).click();
-    await sheet(page).getByRole('button', { name: 'Add a row' }).click();
     await sheet(page).getByLabel('Estimated value').fill('1,100,000');
     await sheet(page).getByRole('button', { name: 'Save' }).click();
     await expect(sheet(page)).toBeHidden();
@@ -579,7 +582,7 @@ test.describe('the four views', () => {
     await expect(page.locator('#moChart svg.mc-svg')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Monthly base pay' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Bonuses' })).toBeVisible();
-    await expect(page.locator('#moChart .mc-role text')).toHaveText(['Analyst', 'Senior analyst']);
+    await expect(page.locator('#moChart .mc-role-n')).toHaveText(['Analyst', 'Senior analyst']);
     // bonuses look like the pay rows: bar, amount, change from the one before
     await page.evaluate(() => window.__money.set('bonuses/b2', { paidOn: '2026-03', amount: 1800000, kind: 'cash', note: '' }));
     const rows = page.locator('.mo-card').filter({ has: page.getByRole('heading', { name: 'Bonuses' }) }).locator('.mo-pay');

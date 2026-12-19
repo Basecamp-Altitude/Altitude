@@ -42,7 +42,7 @@
 .mc-t-cash-dot{fill:var(--m-cash)}
 .mc-overview .mc-dot-cmp{stroke:var(--m-total)}
 .mc-role path{fill:none;stroke:var(--m-save,#1D4ED8);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.mc-role text{font:500 12px var(--font-body,system-ui,sans-serif);fill:var(--ink,#14202B)}
+.mc-role-n{font-family:var(--font-body,system-ui,sans-serif);font-weight:500;fill:var(--ink,#14202B)}
 .mc-arrow{fill:none;stroke:var(--m-total);stroke-width:2.25;stroke-linecap:round;stroke-linejoin:round}
 .mc-v-cash{font-weight:500;fill:var(--muted,#5B6776)}
 .mc-note{font-family:var(--font-body,system-ui,sans-serif);font-weight:600;fill:var(--ink,#14202B)}

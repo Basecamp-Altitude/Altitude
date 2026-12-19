@@ -393,6 +393,36 @@
 
   function pctSign(p, whole) { var v = Math.abs(p).toFixed(whole ? 0 : 1); return (+v === 0 ? '' : p > 0 ? '+' : MINUS) + v + '%'; }
 
+  /* Names of the roles on one line: each over the middle of its arrow, moved aside just enough to stay clear of the next.
+   * When they do not fit, names of two or more words take two lines, then the longest are shortened; the list below has them in full. */
+  function roleNames(roles, W, size) {
+    var gap = 6, room = W - 4, out = roles.map(function (r) { return { r: r, lines: [r.title] }; });
+    function width(o) { o.w = Math.max.apply(null, o.lines.map(function (s) { return s.length; })) * size * 0.58; return o.w; }
+    function need() { return out.reduce(function (s, o) { return s + width(o); }, gap * (out.length - 1)); }
+    if (need() > room || out.some(function (o) { return o.w > (o.r.x1 - o.r.x0) * 1.5; })) out.forEach(function (o) {
+      var words = o.r.title.split(/\s+/), best = null;
+      if (words.length < 2 || o.w <= o.r.x1 - o.r.x0) return;
+      for (var k = 1; k < words.length; k++) { var q = [words.slice(0, k).join(' '), words.slice(k).join(' ')], m = Math.max(q[0].length, q[1].length); if (!best || m < best.m) best = { m: m, q: q }; }
+      o.lines = best.q;
+    });
+    while (out.length && need() > room) {
+      var big = out.reduce(function (a, o) { return o.w > a.w ? o : a; }), n = Math.max.apply(null, big.lines.map(function (s) { return s.length; }));
+      if (n > 4) big.lines = big.lines.map(function (s) { return s.length < n ? s : s.replace(/\u2026$/, '').slice(0, n - 2) + '\u2026'; });
+      else { var least = out.reduce(function (a, o) { return o.r.x1 - o.r.x0 < a.r.x1 - a.r.x0 ? o : a; }); out.splice(out.indexOf(least), 1); }
+    }
+    /* least movement: names that would touch form a block, and the block takes the mean of their wishes */
+    var blocks = [], off = 0;
+    out.forEach(function (o) {
+      var want = clamp((o.r.x0 + o.r.x1 - o.w) / 2, 2, W - 2 - o.w) - off, c;
+      o.off = off; off += o.w + gap;
+      blocks.push(c = { sum: want, n: 1, items: [o] });
+      while (blocks.length > 1 && blocks[blocks.length - 2].sum / blocks[blocks.length - 2].n > c.sum / c.n) { var p = blocks[blocks.length - 2]; p.sum += c.sum; p.n += c.n; p.items = p.items.concat(c.items); blocks.pop(); c = p; }
+    });
+    var total = off - gap;
+    blocks.forEach(function (c) { c.items.forEach(function (o) { o.l = clamp(c.sum / c.n, 2, Math.max(2, W - 2 - total)) + o.off; }); });
+    return out;
+  }
+
   function salary(o) {
     o = o || {};
     var W = clampW(o.width), narrow = W < 520, E = normEarnings(o.earnings), Y = E.years;
@@ -450,9 +480,8 @@
       body += '<text class="mc-ax' + (b.idx === sel ? ' mc-ax-on' : '') + '" pointer-events="none" x="' + N(b.x) + '" y="' + N(plotBottom + 19) + '" text-anchor="middle">' + esc(b.text) + '</text>';
     });
 
-    /* one arrow for each role, from its first month to the next role, on the same years as the bars. The name stands over
-       its own arrow; where a name is wider than that, the next role takes another row. */
-    var roles = [], end = (last + 1) * 12, rowH = 36, roleTop = plotBottom + 34, rowEnd = [];
+    /* the roles: one line of arrows, each from its first month to the next role, on the same years as the bars */
+    var roles = [], end = (last + 1) * 12, roleTop = plotBottom + 32, roleH = 0;
     E.steps.forEach(function (s) {
       var p = roles[roles.length - 1];
       if (p && p.title === s.title) return;
@@ -461,19 +490,25 @@
     });
     roles = roles.filter(function (r) { return r.title && Math.min(r.to, end) > Math.max(r.from, first * 12); });
     function rx(i) { return left + (clamp(i, first * 12, end) / 12 - first) * colW; }
-    roles.forEach(function (r) {
-      var x0 = rx(r.from) + 2, x1 = Math.max(x0 + 8, rx(r.to) - 3), t = clip(r.title, Math.floor((W - 4) / 7.2)), w = tw(t, 12);
-      var l = clamp(w <= x1 - x0 ? (x0 + x1 - w) / 2 : x0, 2, W - 2 - w), k = 0;
-      while (rowEnd[k] > Math.min(l, x0)) k++;
-      rowEnd[k] = Math.max(l + w + 4, x1);
-      var y = roleTop + k * rowH + 20;
-      body += '<g class="mc-role"><title>' + esc(r.title + ', from ' + fmtMonth(r.from)) + '</title><path d="M' + N(x0) + ' ' + N(y) + ' H' + N(x1) + ' M' + N(x1 - 5) + ' ' + N(y - 4.5) + ' L' + N(x1) + ' ' + N(y) + ' L' + N(x1 - 5) + ' ' + N(y + 4.5) + '"/>' +
-        '<text x="' + N(l + w / 2) + '" y="' + N(y - 8) + '" text-anchor="middle" data-l="' + N(l) + '" data-r="' + N(l + w) + '" data-a="' + N(x0) + '" data-b="' + N(x1) + '" data-k="' + k + '">' + esc(t) + '</text></g>';
-    });
+    roles.forEach(function (r) { r.x0 = rx(r.from) + 2; r.x1 = Math.max(r.x0 + 3, rx(r.to) - 3); });
+    var named = roleNames(roles, W, narrow ? 11 : 12), two2 = named.some(function (r) { return r.lines.length > 1; });
+    if (roles.length) {
+      var ay = roleTop + (two2 ? 13 : 0) + 22;
+      roleH = ay + 14 - roleTop;
+      roles.forEach(function (r) {
+        var hd = Math.min(5, (r.x1 - r.x0) / 2);
+        body += '<g class="mc-role" data-a="' + N(r.x0) + '" data-b="' + N(r.x1) + '"><title>' + esc(r.title + ', from ' + fmtMonth(r.from)) + '</title><path d="M' + N(r.x0) + ' ' + N(ay) + ' H' + N(r.x1) + ' M' + N(r.x1 - hd) + ' ' + N(ay - hd) + ' L' + N(r.x1) + ' ' + N(ay) + ' L' + N(r.x1 - hd) + ' ' + N(ay + hd) + '"/></g>';
+      });
+      named.forEach(function (r) {
+        r.lines.forEach(function (s, k) {
+          body += '<text class="mc-role-n" font-size="' + (narrow ? 11 : 12) + '" x="' + N(r.l + r.w / 2) + '" y="' + N(ay - 9 - (r.lines.length - 1 - k) * 13) + '" text-anchor="middle" data-l="' + N(r.l) + '" data-r="' + N(r.l + r.w) + '">' + esc(s) + '</text>';
+        });
+      });
+    }
     var items = [{ kind: 'box', cls: 'mc-b-base', label: 'Base pay' }, { kind: 'box', cls: 'mc-b-cash', label: hasShares ? 'Bonus in cash' : 'Bonus' }];
     if (hasShares) items.push({ kind: 'box', cls: 'mc-b-shares', fill: 'url(#' + hid + ')', label: 'Bonus in shares' });
     if (anyPart) items.push({ kind: 'box', cls: 'mc-b-base mc-partial', label: 'Part year' });
-    var legY = plotBottom + 32 + rowEnd.length * rowH, lg = legend(items, left, W - right, legY), H = legY + lg.h + 4;
+    var legY = plotBottom + 32 + roleH, lg = legend(items, left, W - right, legY), H = legY + lg.h + 4;
     var svg = svgOpen(W, H, 'mc-salary', 'Pay by year', 'Pay for each year from ' + first + ' to ' + last + '. Choose a year to compare it with the year before. The arrows below show each role. A table of the same figures is available.', '').replace('role="img" tabindex="0"', 'role="group"') + body + lg.html + '</svg>';
     return { svg: svg, W: W, H: H, years: Y.map(function (y) { return { year: y.year, x: Math.round(cx(y.year) * 10) / 10 }; }) };
   }

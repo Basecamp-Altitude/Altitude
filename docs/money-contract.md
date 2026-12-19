@@ -14,7 +14,7 @@ Older data may also hold `plan` and `settings` records, and the fields `grows`, 
 |---|---|
 | `accounts` | `name`, `group`: `cash` / `investments` / `cpf` / `reserved`, `order`, `closedFrom` (month or `''`: from that month the account is out of the form and counts as 0) |
 | `months` | id is the month. `balances`: `{accountId: cents}`, `asOf` (the day the balances were taken, or `''` for the last day of the month), `note` |
-| `properties` | `name`, `price`, `bookedOn` (day), `keysOn` (day or `''`), `keysExpected` (month or `''`), `values`: `[{month, value}]` market estimates, `loan`: `{ratePct, termMonths}` or `null`, `loanBalances`: `[{month, balance}]` actual balances typed by the owner |
+| `properties` | `name`, `price`, `bookedOn` (day), `keysOn` (day or `''`), `keysExpected` (month or `''`), `values`: `[{month, value}]` market estimates, `loan`: `{ratePct, termMonths}` or `null`, `loanBalances`: `[{month, balance}]`, `interest`: `[{month, amount}]` loan interest typed by the owner, a cost actual balances typed by the owner |
 | `payments` | `propertyId`, `date` (day, or `''` if unknown), `due` (expected month, or `''`), `label`, `amount`, `source`: `cash` / `cpf` / `loan`, `kind`: `price` / `cost`, `paid` (bool) |
 | `salary` | `from` (month), `title`, `monthly`, `note` |
 | `bonuses` | `paidOn` (month), `amount`, `kind`: `cash` / `shares`, `note` |
@@ -44,7 +44,7 @@ clean(raw)                    // -> {data, skipped:[{coll, id, why}]}: checked c
 history(data, now)            // -> [{month, recorded, liquid, reserved, property, total, homePaid, homeValued, homeFor:{count, label, pct}|null, groups:{cash, investments, cpf}, byAccount, note}] oldest first, gaps included with recorded:false and null figures
 change(data, monthA, monthB)  // -> {total, parts:[{key:'liquid'|'reserved'|'property', amount}], costs, other}: parts add up to total; costs = property costs paid in between
 earnings(data, now)           // -> {years:[{year, base, bonusCash, bonusShares, total, partial, changePct|null, baseChangePct|null, bonusChangePct|null}], steps:[{from, to, monthly, title, changePct|null}]}
-property(data, id, now)       // -> {price, paidCash, paidCpf, paidLoan, toPay, pctPaid, costs, interest (loan interest so far, not in costs), loanBalance, worth, schedule:[payments in date or due order, unknown last]}
+property(data, id, now)       // -> {price, paidCash, paidCpf, paidLoan, toPay, pctPaid, costs, interest (typed loan interest up to the month, not in costs), loanBalance, worth, schedule:[payments in date or due order, unknown last]}
 shape(series)                 // -> the series as index numbers (first non-zero recorded value = 100), one decimal, nulls kept: the only form in which money may leave the app
 ```
 
