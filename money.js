@@ -418,7 +418,7 @@ function appScreen() {
   nodes.push(tabs);
   const body = M.data ? (M.sub === 'property' ? viewProperty() : M.sub === 'salary' ? viewSalary() : M.sub === 'plan' ? viewPlan() : viewOverview()) : h('p', { class: 'muted' }, 'Nothing to show yet.');
   nodes.push(h('div', { id: 'moPanel', role: 'tabpanel', 'aria-labelledby': 'mo-tab-' + M.sub, class: 'mo-panel' }, body));
-  nodes.push(h('div', { class: 'sheet-actions mo-foot' }, btn('Lock and security', () => openSecurity())));
+  nodes.push(h('div', { class: 'sheet-actions mo-foot' }, btn('Load figures from a file', () => openImport()), btn('Lock and security', () => openSecurity())));
   return nodes;
 }
 function stat(label, value, cls) { return h('div', { class: 'mo-stat' + (cls ? ' ' + cls : '') }, h('span', { class: 'mo-stat-l' }, label), h('span', { class: 'mo-stat-v' }, value)); }
@@ -988,6 +988,55 @@ function openRatesForm() {
     await guarded(st, [saveB], async () => { await savePath('settings', 'main', { rates: { low, mid, high }, years }); closeSheet(); return true; });
   });
   openSheet('Growth rates and forecast', [form]);
+}
+
+/* ---------- load figures from a file: {altitudeMoney: 1, data: {...}} as in docs/money-contract.md ---------- */
+const FILE_COLLS = ['accounts', 'months', 'properties', 'payments', 'salary', 'bonuses', 'plan'];
+const BAD_FILE = 'That file does not hold Altitude figures, so nothing was changed.';
+const bare = r => { const d = Object.assign({}, r); delete d.id; return d; };
+const sameRec = (a, b) => { const s = v => v && typeof v === 'object' ? (Array.isArray(v) ? '[' + v.map(s) + ']' : '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + s(v[k])) + '}') : JSON.stringify(v); return s(a) === s(b); };
+/* Checks the whole file before anything is saved: one bad record refuses the file. */
+function readFigures(text) {
+  let j; try { j = JSON.parse(text); } catch (e) { return { msg: BAD_FILE }; }
+  if (!j || typeof j !== 'object' || j.altitudeMoney !== 1 || !j.data || typeof j.data !== 'object' || Array.isArray(j.data)) return { msg: BAD_FILE };
+  if (FILE_COLLS.some(c => j.data[c] !== undefined && !Array.isArray(j.data[c]))) return { msg: BAD_FILE };
+  const c = calc().clean(j.data);
+  if (c.skipped.length) return { msg: plural(c.skipped.length, 'record in this file is', 'records in this file are') + ' not valid, so nothing was changed.' };
+  const recs = [];
+  FILE_COLLS.forEach(k => c.data[k].forEach(r => recs.push({ path: k + '/' + r.id, data: bare(r) })));
+  if (j.data.settings && typeof j.data.settings === 'object') recs.push({ path: 'settings/main', data: c.data.settings });
+  return recs.length ? { data: c.data, recs } : { msg: BAD_FILE };
+}
+function openImport() {
+  const st = statusLine(), box = h('div', { class: 'mo-view' }), input = h('input', { type: 'file', id: nid('f'), accept: '.json,application/json', hidden: true });
+  const choose = btn('Choose a file', () => input.click(), 'primary'), done = cancelBtn('Cancel');
+  let reading = 0;
+  input.addEventListener('change', async () => {
+    const f = input.files && input.files[0], run = ++reading; input.value = ''; box.replaceChildren(); st.set('');
+    if (!f) return;
+    let r; try { r = f.size > 2 * 1024 * 1024 ? { msg: BAD_FILE } : readFigures(await f.text()); } catch (e) { r = { msg: BAD_FILE }; }
+    if (run !== reading || !sh.open) return;
+    if (r.msg) { st.set(r.msg); return; }
+    show(r);
+  });
+  function show(r) {
+    const d = r.data, months = d.months.map(m => m.id).sort(), rows = calc().history(d, M.now).filter(x => x.recorded), last = rows[rows.length - 1];
+    const have = new Map(); FILE_COLLS.concat('settings').forEach(c => M.money.list(c).forEach(x => have.set(c + '/' + x.id, bare(x))));
+    const todo = r.recs.filter(x => !have.has(x.path) || !sameRec(have.get(x.path), x.data)), replaced = todo.filter(x => have.has(x.path)).length;
+    const facts = [['Accounts', d.accounts.length], ['Months', months.length ? months.length + ' (' + monthLabel(months[0]) + ' to ' + monthLabel(months[months.length - 1]) + ')' : 0], ['Properties', d.properties.length], ['Payments and costs', d.payments.length],
+      ['Pay records', d.salary.length], ['Bonuses', d.bonuses.length], ['Plan items', d.plan.length]].filter(x => x[1]);
+    if (last) facts.push(['Net worth in ' + monthLabel(last.month), usd(last.total)]);
+    const load = btn('Load these figures', () => guarded(st, [load, choose], async () => {
+      for (let i = 0; i < todo.length; i++) { st.set('Saving ' + (i + 1) + ' of ' + todo.length + '\u2026', true); await M.money.set(todo[i].path, todo[i].data); }
+      closeSheet(); return true;
+    }), 'primary');
+    box.replaceChildren(h('dl', { class: 'mo-facts' }, facts.map(x => factRow(x[0], String(x[1])))),
+      h('p', { class: 'sec-note' }, !todo.length ? 'Everything in this file is already here.' : replaced ? plural(replaced, 'record', 'records') + ' you already have will be replaced by the file. The rest of your figures stay.' : 'Nothing you already have will be replaced.'),
+      todo.length ? actions(sp(), load) : null);
+    choose.className = 'btn';
+  }
+  openSheet('Load figures from a file', [h('p', { class: 'sec-note' }, 'Choose a figures file made for Altitude. You can check what is in it first. Nothing is saved until you confirm.'),
+    h('p', { class: 'sec-note' }, 'The file itself is not encrypted. Delete it once your figures are loaded.'), input, box, st.el, actions(sp(), done, choose)]);
 }
 
 /* ---------- lock, passphrase, erase ---------- */

@@ -599,6 +599,47 @@ test.describe('the four views', () => {
   });
 });
 
+test.describe('load figures from a file', () => {
+  const file = (data, name = 'figures.json') => ({ name, mimeType: 'application/json', buffer: Buffer.from(typeof data === 'string' ? data : JSON.stringify(data)) });
+  const good = () => ({ altitudeMoney: 1, data: {
+    accounts: [{ id: 'f1', name: 'Pot', group: 'cash', grows: false, order: 0, closedFrom: '' }],
+    months: [2, 1, 0].map((k, i) => ({ id: monthAgo(k), balances: { f1: 100000 * (i + 1) }, asOf: '', note: '' })),
+    salary: [{ id: 'fs', from: '2024-01', title: 'Analyst', monthly: 100000, note: '' }], settings: { rates: { low: 1, mid: 2, high: 3 }, years: 5 } } });
+  const open = async page => { await page.getByRole('button', { name: 'Load figures from a file' }).click(); await expect(sheet(page).getByRole('heading', { name: 'Load figures from a file' })).toBeVisible(); };
+  const pick = (page, f) => sheet(page).locator('input[type=file]').setInputFiles(f);
+
+  test('shows what is inside, saves only after a yes, and loading again changes nothing', async ({ page }) => {
+    await openMoney(page); await setPassphrase(page); await open(page); await pick(page, file(good()));
+    await expect(sheet(page).getByText('$3,000')).toBeVisible();
+    await expect(sheet(page).getByText('Nothing you already have will be replaced.')).toBeVisible();
+    expect(await page.evaluate(() => window.__money.list('months').length)).toBe(0);
+    await sheet(page).getByRole('button', { name: 'Load these figures' }).click();
+    await expect(sheet(page)).toBeHidden(); await expect(page.locator('.mo-big')).toHaveText('$3,000');
+    expect(await page.evaluate(() => [window.__money.list('months').length, window.__money.list('salary').length, window.__money.list('settings')[0].years])).toEqual([3, 1, 5]);
+    await open(page); await pick(page, file(good()));
+    await expect(sheet(page).getByText('Everything in this file is already here.')).toBeVisible();
+    await expect(sheet(page).getByRole('button', { name: 'Load these figures' })).toHaveCount(0);
+  });
+
+  test('says how many records it replaces and leaves the others', async ({ page }) => {
+    await openMoneyWithData(page); const g = good(); g.data.accounts[0].id = 'a1'; g.data.months = []; g.data.settings = undefined;
+    await open(page); await pick(page, file(g));
+    await expect(sheet(page).getByText('1 record you already have will be replaced by the file. The rest of your figures stay.')).toBeVisible();
+    await sheet(page).getByRole('button', { name: 'Load these figures' }).click(); await expect(sheet(page)).toBeHidden();
+    expect(await page.evaluate(() => [window.__money.list('accounts').length, window.__money.list('accounts').find(a => a.id === 'a1').name, window.__money.list('months').length])).toEqual([4, 'Pot', 6]);
+  });
+
+  test('refuses anything else, and one bad record refuses the whole file', async ({ page }) => {
+    await openMoney(page); await setPassphrase(page); await open(page);
+    const bad = 'That file does not hold Altitude figures, so nothing was changed.';
+    for (const x of ['not json', '[]', 'null', { altitudeMoney: 2, data: {} }, { altitudeMoney: 1, data: [] }, { altitudeMoney: 1, data: { months: {} } }, { altitudeMoney: 1, data: {} }, { events: [] }]) { await pick(page, file(x)); await expect(sheet(page).getByText(bad), JSON.stringify(x)).toBeVisible(); }
+    const g = good(); g.data.salary.push({ id: 'x"><img>', from: '2024-01', monthly: 1, title: '' }); await pick(page, file(g));
+    await expect(sheet(page).getByText('1 record in this file is not valid, so nothing was changed.')).toBeVisible();
+    await expect(sheet(page).getByRole('button', { name: 'Load these figures' })).toHaveCount(0);
+    expect(await page.evaluate(() => window.__money.list('accounts').length)).toBe(0);
+  });
+});
+
 test.describe('sharing', () => {
   test('the picture and the file name hold no amount', async ({ page }) => {
     await openMoneyWithData(page);

@@ -60,6 +60,10 @@ forecast(data, now)           // -> {start, months:[...], low, mid, high: [{liqu
 shape(series)                 // -> the series as index numbers (first non-zero recorded value = 100), one decimal, nulls kept: the only form in which money may leave the app
 ```
 
+## Figures file
+
+`{"altitudeMoney": 1, "data": {...}}`, with `data` as above, loads many records at once (Money, "Load figures from a file"). One invalid record refuses the whole file. Records with the same id are replaced, others stay. The file is plain text, so it never belongs in a repo.
+
 ## Encrypted storage (money-store.js)
 
 - Documents live in the ordinary store under `money/<id>`, so they sync, merge and back up like everything else, but hold only `{v, k, c}`: version, key id, ciphertext. Ids are an HMAC of the record's path, so not even the month shows.

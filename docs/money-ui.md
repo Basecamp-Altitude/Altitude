@@ -73,6 +73,7 @@ Sentence case. Short, calm and exact. "You" and "your". No exclamation marks, no
 | Share, text | The picture shows the trend and percentages only. Dollar amounts are never included. |
 | Share, caution | Someone who knows one of your figures could work out the others. |
 | Share, caption in the picture | Index: first month = 100 |
+| Load from a file | Choose a figures file made for Altitude. You can check what is in it first. Nothing is saved until you confirm. / The file itself is not encrypted. Delete it once your figures are loaded. |
 | Unsaved | Saving… / Saved / Could not save. Try again. |
 | Two versions | Two versions of Dec 2026 were saved on different devices. Choose one to keep. |
 | Forgotten passphrase | Erase all money data. This removes your figures from every device and cannot be undone. Encrypted copies may remain in backup files you saved and in the history of your GitHub repository. They cannot be read without your passphrase. |
