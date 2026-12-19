@@ -4,7 +4,8 @@ Altitude is a personal career and life lifeline chart. It started as a claude.ai
 
 ## Files
 
-- `index.html`: the page. It is one file with its own CSS, SVG icon sprite, HTML and script. There is no build step.
+- `index.html`: the page, with its CSS, SVG icon sprite and HTML. There is no build step, and no inline script (the Content Security Policy blocks it).
+- `app.js`: the page's script: chart, editors, photos, Settings, backup and restore.
 - `store.js`: the data layer, following `docs/store-contract.md`.
 - `sw.js`, `manifest.webmanifest`, `icons/`: what makes it installable on a home screen.
 - `tests/`: Playwright checks in `tests/e2e`, unit tests for the store in `tests/store`.
