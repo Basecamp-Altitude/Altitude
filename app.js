@@ -206,7 +206,55 @@ function segPath(pts, a, b){
   for (let i = a + 1; i <= b; i++) { const [xa,ya] = pts[i-1], [xb,yb] = pts[i], xm = (xa + xb)/2; d += ` C${xm} ${ya} ${xm} ${yb} ${xb} ${yb}`; }
   return d;
 }
-function placeLabels(list, pos, obst, W, H){
+/* The time axis is piecewise linear. Its breakpoints are every year start and "now", so the current year is two
+   segments (before and after today). A segment is as wide as its duration times ppy, and wider only when its moments
+   do not fit with the minimum gap. Inside a segment each marker stays near its date: a forward pass pushes markers
+   right where they crowd, a backward pass pulls them back from the segment's right edge. Every marker therefore stays
+   inside its own segment: past moments never pass Today and planned ones never come before it.
+   Pure (no DOM): groups is a list of lists of {id, t, planned}, each list spaced on its own (Career and Life in Both).
+   start <= now < end is expected. */
+function layoutAxis(o){
+  const {groups, start, end, now, gap, cw, padL, padR} = o, minPpy = o.minPpy || 56, years = end - start;
+  const T = [], yearIdx = []; let nowIdx = -1;
+  for (let y = start; y <= end; y++) {
+    yearIdx.push(T.length); T.push(y);
+    if (nowIdx < 0 && y < end && now >= y && now < y + 1) { nowIdx = T.length; T.push(now); }
+  }
+  if (nowIdx < 0) nowIdx = T.length - 1;
+  const n = T.length - 1, seg = groups.map(() => Array.from({length:n}, () => []));
+  groups.forEach((g, gi) => g.forEach(m => {
+    const lo = m.planned ? Math.min(nowIdx, n - 1) : 0, hi = m.planned ? n - 1 : nowIdx - 1;
+    let i = lo; for (let k = lo; k <= hi; k++) if (T[k] <= m.t) i = k;
+    seg[gi][i].push(m);
+  }));
+  const run = ppy => {
+    const X = [padL], x = {}, prev = groups.map(() => -1e9); let widened = false;
+    for (let i = 0; i < n; i++) {
+      const L = X[i], dur = T[i+1] - T[i], w0 = dur*ppy; let w = w0;
+      seg.forEach((sg, gi) => { const ms = sg[i]; if (ms.length) w = Math.max(w, Math.max(L, prev[gi] + gap) + (ms.length-1)*gap - L); });
+      if (w > w0 + 1e-9) widened = true; else w = w0;
+      const R = L + w; X.push(R);
+      seg.forEach((sg, gi) => {
+        const ms = sg[i]; if (!ms.length) return;
+        const xs = ms.map(m => dur > 0 ? L + (m.t - T[i])/dur*w : L);
+        let p = prev[gi];
+        for (let k = 0; k < xs.length; k++) { xs[k] = Math.max(xs[k], L, p + gap); p = xs[k]; }
+        xs[xs.length-1] = Math.min(xs[xs.length-1], R);
+        for (let k = xs.length - 2; k >= 0; k--) xs[k] = Math.min(xs[k], xs[k+1] - gap);
+        ms.forEach((m, k) => x[m.id] = xs[k]);
+        prev[gi] = xs[xs.length-1];
+      });
+    }
+    return {ppy, T, edges:X, yearX:yearIdx.map(i => X[i]), nowX:X[nowIdx], nowIdx, x, W:X[n] + padR, widened};
+  };
+  const base = Math.max(minPpy, Math.floor((cw - padL - padR) / years)); let r = run(base);
+  if (r.W > cw && base > minPpy) {   // widening made it too wide: first give up ppy, down to the minimum
+    let fit = null; for (let p = base - 1; p > minPpy && !fit; p--) { const q = run(p); if (q.W <= cw) fit = q; }
+    r = fit || run(minPpy);
+  }
+  return r;
+}
+function placeLabels(list, pos, obst, W, H, must){
   const placed = [];
   list.forEach(e => {
     const t = e.title.length > 26 ? e.title.slice(0,25) + '…' : e.title;
@@ -229,8 +277,12 @@ function placeLabels(list, pos, obst, W, H){
         const r = {x1:left, x2:left+w, y1:yb-13, y2:yb+4};
         if (left < 6 || left + w > W - 6) continue;
         if (obst.some(q => q.id !== e.id && overlap(r, q, 2)) || placed.some(q => overlap(r, q.r, 3))) continue;
-        placed.push({r, t, id:e.id, x:left+3, y:yb, tier:0, up, px:x, py:y, left, w}); break;
+        placed.push({r, t, id:e.id, x:left+3, y:yb, tier:0, up, px:x, py:y, left, w}); done = true; break;
       }
+    }
+    if (!done && e.id === must) {   // no free room: show it anyway, close above or below its marker
+      const left = Math.min(Math.max(x - w/2, 6), Math.max(6, W - 6 - w)), yb = Math.min(Math.max(up ? y - 32 : y + 46, 17), H - 28);
+      placed.push({r:{x1:left, x2:left+w, y1:yb-13, y2:yb+4}, t, id:e.id, x:left+3, y:yb, tier:0, up, px:x, py:y, left, w});
     }
   });
   return placed;
@@ -252,18 +304,17 @@ function renderChart(){
   const padL = 92, padR = 40, H = 490, y0 = 245, K = 32;
   const nd = new Date(), nowT = nd.getFullYear() + nd.getMonth()/12 + (nd.getDate()-1)/365;
   const minT = tOf(evs[0].date), maxT = Math.max.apply(null, evs.map(e => tOf(e.date)));
-  const start = Math.floor(minT), end = Math.max(Math.ceil(Math.max(nowT, maxT) + 0.001), start + 2);
+  const start = Math.min(Math.floor(minT), Math.floor(nowT)), end = Math.max(Math.ceil(Math.max(nowT, maxT) + 0.001), start + 2);
   const years = end - start;
   const cw = $('chartScroll').clientWidth || 960;
-  const ppy = Math.max(56, Math.floor((cw - padL - padR) / years));
-  const X = t => padL + (t - start)*ppy, Y = s => y0 - s*K;
+  const Y = s => y0 - s*K;
 
   const groups = both ? [evs.filter(e => e.track === 'career'), evs.filter(e => e.track === 'life')].filter(g => g.length) : [evs];
   const gap = both ? 26 : 42, pos = {};
+  const lay = layoutAxis({groups:groups.map(g => g.map(e => ({id:e.id, t:tOf(e.date), planned:isPlanned(e)}))), start, end, now:nowT, gap, cw, padL, padR});
+  const W = lay.W, xT = lay.nowX;
   state.xmap = {};
-  groups.forEach(g => { let px = -1e9; g.forEach(e => { let x = X(tOf(e.date)); if (x - px < gap) x = px + gap; px = x; pos[e.id] = {x, y:Y(e.score)}; state.xmap[e.id] = x; }); });
-  const W = Math.max(padL + years*ppy + padR, Math.max.apply(null, Object.keys(pos).map(k => pos[k].x)) + padR);
-  const xT = X(nowT);
+  evs.forEach(e => { pos[e.id] = {x:lay.x[e.id], y:Y(e.score)}; state.xmap[e.id] = lay.x[e.id]; });
 
   let areaSvg = '', curveSvg = '', extSvg = '';
   groups.forEach(g => {
@@ -282,12 +333,12 @@ function renderChart(){
   });
 
   let bands = '', grid = '', axis = '', hip = '';
-  for (let i = 0; i < years; i += 2) bands += `<rect class="band" x="${X(start+i)}" y="34" width="${ppy}" height="${H-64}"/>`;
+  for (let i = 0; i < years; i += 2) bands += `<rect class="band" x="${lay.yearX[i]}" y="34" width="${lay.yearX[i+1] - lay.yearX[i]}" height="${H-64}"/>`;
   [5,2.5,0,-2.5,-5].forEach(s => { grid += `<line class="gl${s===0?' zero':''}" x1="${padL}" x2="${W-padR+16}" y1="${Y(s)}" y2="${Y(s)}"/>`; });
   [[5,'Best','+5'],[0,'Steady','0'],[-5,'Toughest','−5']].forEach(([s,w,n]) => {
     axis += `<text class="ax" x="${padL-12}" y="${Y(s)+4}" text-anchor="end">${w} <tspan>${n}</tspan></text>`;
   });
-  for (let i = 0; i <= years; i++) axis += `<text class="ax" x="${X(start+i)}" y="${H-10}" text-anchor="middle">${start+i}</text>`;
+  for (let i = 0; i <= years; i++) axis += `<text class="ax" x="${lay.yearX[i]}" y="${H-10}" text-anchor="middle">${start+i}</text>`;
   const today = `<line class="today" x1="${xT}" x2="${xT}" y1="34" y2="${H-30}"/><text class="ax" x="${xT}" y="26" text-anchor="middle">Today</text>`;
 
   const hipoBoxes = [];
@@ -309,7 +360,11 @@ function renderChart(){
   const obst = Object.keys(pos).map(id => ({id, x1:pos[id].x-22, x2:pos[id].x+22, y1:pos[id].y-22, y2:pos[id].y+22}));
   hipoBoxes.forEach(q => obst.push(q));
   const dimOf = e => !!state.filter && e.type !== state.filter;
-  const placed = placeLabels(both ? evs.filter(e => e.id === state.selId) : evs, pos, obst, W, H);
+  let placed = placeLabels(both ? evs.filter(e => e.id === state.selId) : evs, pos, obst, W, H);
+  if (state.selId && pos[state.selId] && !placed.some(l => l.id === state.selId)) {   // the selected moment always shows its label
+    const selE = evs.find(e => e.id === state.selId);
+    placed = placeLabels([selE].concat(both ? [] : evs.filter(e => e !== selE)), pos, obst, W, H, state.selId);
+  }
   const evById = {}; evs.forEach(e => evById[e.id] = e);
   const leaders = placed.filter(l => l.tier >= 1).map(l => {
     const lx = Math.min(Math.max(l.px, l.left + 4), l.left + l.w - 4);
@@ -657,8 +712,11 @@ async function chartToPng(){
   const img = new Image();
   await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('img')); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml); });
   const root = getComputedStyle(document.documentElement), cv = n => root.getPropertyValue(n).trim();
-  const sc = W > 2400 ? 1 : 2, pad = 32, headH = 118, ff = 'system-ui,-apple-system,"Segoe UI",sans-serif';
-  const c = document.createElement('canvas'); c.width = (W + pad*2) * sc; c.height = (Hh + headH + pad*2) * sc;
+  const pad = 32, headH = 118, ff = 'system-ui,-apple-system,"Segoe UI",sans-serif';
+  const cwid = W + pad*2, chei = Hh + headH + pad*2;
+  // Safari limits a canvas to about 16.7 million pixels and 16384 px a side: lower the scale for a very wide chart.
+  const sc = Math.min(W > 2400 ? 1 : 2, 16384 / cwid, 16384 / chei, Math.sqrt(16000000 / (cwid * chei)));
+  const c = document.createElement('canvas'); c.width = Math.max(1, Math.floor(cwid * sc)); c.height = Math.max(1, Math.floor(chei * sc));
   const g = c.getContext('2d'); g.scale(sc, sc);
   g.fillStyle = getComputedStyle(document.body).backgroundColor; g.fillRect(0, 0, W + pad*2, Hh + headH + pad*2);
   g.fillStyle = cv('--muted'); g.font = '500 13px ui-monospace,Menlo,monospace'; g.fillText($('eyebrow').textContent.toUpperCase(), pad, pad + 14);
