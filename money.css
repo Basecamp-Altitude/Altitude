@@ -20,8 +20,7 @@ body.mo-on section[aria-labelledby="chartH"]{display:none!important}
 .mo-warn{color:var(--ink);font-weight:500}
 .mo-note{flex-direction:column;align-items:stretch;justify-content:flex-start}
 .mo-note p{margin:0}
-.mo-warnbox{border-style:solid;border-color:var(--down);background:var(--down-soft)}
-.mo-warn-list{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
+
 
 /* sections, and the choice of month to compare with: both use .tabs from index.html */
 .mo-cmp .tab{padding:0 14px;font-size:14px}
@@ -63,9 +62,14 @@ body.mo-on section[aria-labelledby="chartH"]{display:none!important}
 
 .mo-chart-head{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;min-height:24px}
 .mo-h2+.btn{margin-block:-8px}
-.mo-ranges{display:flex;gap:4px;flex-wrap:wrap}
-.mo-ranges .btn[aria-pressed="true"]{background:var(--up-soft);border-color:var(--up);color:var(--up);font-weight:600}
 .mo-chart{min-width:0;width:100%}
+/* the thumb is as long as the part of the months in view; taller than it looks, for fingers */
+.mo-scroll{-webkit-appearance:none;appearance:none;display:block;width:100%;height:32px;margin:0;padding:0;border:0;background:transparent;cursor:pointer;touch-action:pan-y}
+.mo-scroll::-webkit-slider-runnable-track{box-sizing:border-box;height:32px;border:0 solid transparent;border-width:12px 0;border-radius:4px/16px;background:var(--seg) padding-box}
+.mo-scroll::-webkit-slider-thumb{-webkit-appearance:none;box-sizing:border-box;width:var(--thumb);height:32px;margin-top:-12px;border:0 solid transparent;border-width:12px 0;border-radius:4px/16px;background:var(--muted) padding-box}
+.mo-scroll::-moz-range-track{height:8px;border-radius:4px;background:var(--seg)}
+.mo-scroll::-moz-range-thumb{width:var(--thumb);height:8px;border:0;border-radius:4px;background:var(--muted)}
+.mo-scroll:focus-visible{outline:2px solid var(--focus);outline-offset:0;border-radius:8px}
 .mo-readout{min-height:24px;display:flex;flex-wrap:wrap;align-items:center;gap:2px 20px;font-size:14px}
 .mo-readout p{margin:0}
 .mo-ro-t{font-weight:600}
@@ -105,7 +109,6 @@ body.mo-on section[aria-labelledby="chartH"]{display:none!important}
   .mo-card{padding:18px 16px}
   .mo-pay{grid-template-columns:minmax(0,1fr) auto auto;gap:6px 10px;padding:8px}
   .mo-pay-track{grid-column:1/-1;grid-row:2;height:14px}
-  .mo-card .btn.small.quiet#moFc{margin-left:-9px}
 }
 
 /* property */
@@ -137,7 +140,6 @@ body.mo-on section[aria-labelledby="chartH"]{display:none!important}
 .mo-rows{display:flex;flex-direction:column;gap:14px}
 .mo-row{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--line);border-radius:12px}
 .mo-row .btn{align-self:flex-start}
-.mo-three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .mo-close{display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid var(--line);border-radius:12px}
 .mo-close p{margin:0}
 .mo-loan{display:flex;flex-direction:column;gap:12px}

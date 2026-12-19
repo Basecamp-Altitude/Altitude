@@ -12,7 +12,7 @@ const acct = (id, group = 'cash', extra = {}) => ({ id, name: id, group, grows: 
 const month = (id, balances, extra = {}) => ({ id, balances, note: '', ...extra });
 const prop = (id = 'p', extra = {}) => ({ id, name: 'Flat', price: 1000000, bookedOn: '2025-02-01', keysOn: '', keysExpected: '', values: [], loan: null, loanBalances: [], payFrom: '', ...extra });
 const pay = (id, extra = {}) => ({ id, propertyId: 'p', date: '', due: '', label: id, amount: 1000, source: 'cash', accountId: 'c', kind: 'price', paid: true, ...extra });
-const data = (o = {}) => ({ accounts: [], months: [], properties: [], payments: [], salary: [], bonuses: [], plan: [], settings: { rates: { low: 0, mid: 0, high: 0 }, years: 1 }, ...o });
+const data = (o = {}) => ({ accounts: [], months: [], properties: [], payments: [], salary: [], bonuses: [], ...o });
 const byMonth = rows => Object.fromEntries(rows.map(r => [r.month, r]));
 const deepFreeze = o => { if (o && typeof o === 'object' && !Object.isFrozen(o)) { Object.freeze(o); Object.values(o).forEach(deepFreeze); } return o; };
 
@@ -118,23 +118,13 @@ test('repayment matches the standard annuity formula, and the loan ends at exact
   const d = data({
     accounts: [acct('c')], months: [month('2025-01', { c: 10000000 })],
     properties: [prop('p', { price: B, loan: { ratePct: 5, termMonths: n }, payFrom: 'c' })],
-    payments: [pay('a', { date: '2025-01-10', amount: B, source: 'loan', accountId: '' })],
-    settings: { rates: { low: 0, mid: 0, high: 0 }, years: 1 }
+    payments: [pay('a', { date: '2025-01-10', amount: B, source: 'loan', accountId: '' })]
   });
-  const f = C.forecast(d, '2025-01');
-  assert.equal(f.start, '2025-01');
-  assert.equal(f.mid[0].repayment, Math.round(P));
-  assert.equal(f.mid[0].interest, Math.round(B * r));
-  assert.ok(Math.abs(f.mid[11].repayment - P) <= 1);
   // Balance after 3 months from a plain loop
   let bal = B; for (let i = 0; i < 3; i++) bal -= P - bal * r;
   assert.equal(C.property(d, 'p', '2025-04').loanBalance, Math.round(bal));
   // Paid off at the end of the term
   assert.equal(C.property(d, 'p', '2026-01').loanBalance, 0);
-  assert.equal(f.mid[11].property, B);
-  const paidTotal = f.mid.reduce((s, m) => s + m.repayment, 0);
-  assert.ok(Math.abs(f.mid[11].byAccount.c - (10000000 - 12 * P)) <= 1);
-  assert.ok(Math.abs(paidTotal - 12 * P) <= 12);
 });
 
 test('0% interest with staged loan payments: balance / remaining months, recalculated after each payment', () => {
@@ -193,21 +183,6 @@ test('asOf: keys handed over after the as-of day are not yet counted, and costs 
   assert.equal(C.change(d, '2025-01', '2025-02').costs, 0);
   assert.equal(C.change(d, '2025-02', '2025-03').costs, 20000);
   assert.equal(C.change(d, '2025-01', '2025-03').costs, 20000);
-});
-
-test('asOf in the forecast: a paid payment after the last as-of day comes out of its account in the first forecast month', () => {
-  const d = asOfData({}, {});
-  d.months = [month('2025-02', { c: 4000000 }, { asOf: '2025-02-10' })];
-  d.payments.push(pay('early', { date: '2025-02-05', amount: 90000 })); // already inside the balance
-  const f = C.forecast(d, '2025-02');
-  assert.equal(f.months[0], '2025-03');
-  assert.equal(f.mid[0].byAccount.c, 3800000);
-  assert.equal(f.mid[0].property, 290000); // 90,000 already counted at the start (before asOf) + 200,000 paid after it
-  // without an account it is reported, and nothing is taken out
-  d.payments[0].accountId = '';
-  const g = C.forecast(d, '2025-02');
-  assert.deepEqual(g.issues, [{ type: 'noAccount', paymentId: 'a' }]);
-  assert.equal(g.mid[0].byAccount.c, 4000000);
 });
 
 /* ---------- earnings ---------- */
@@ -280,119 +255,6 @@ test('a balance for an account that does not exist is kept, left out of the tota
   assert.deepEqual(row.issues, [{ type: 'missingAccount', accountId: 'ghost' }]);
 });
 
-/* ---------- forecast ---------- */
-const fcBase = (o = {}) => data({
-  accounts: [acct('c'), acct('i', 'investments', { grows: true }), acct('r', 'reserved')],
-  months: [month('2025-01', { c: 1000000, i: 1000000, r: 500000 })],
-  ...o
-});
-const withRates = (d, low, mid, high, years = 1) => ({ ...d, settings: { rates: { low, mid, high }, years } });
-const plan = (id, extra) => ({ id, label: id, accountId: 'c', dir: 'out', amount: 10000, every: 'month', start: '2025-02', end: '', ...extra });
-
-test('forecast at 0% growth equals simple sums', () => {
-  const d = fcBase({ plan: [plan('in', { dir: 'in', amount: 100000 }), plan('out', { amount: 30000 })] });
-  const f = C.forecast(d, '2025-01');
-  assert.equal(f.months.length, 12);
-  assert.equal(f.months[0], '2025-02');
-  assert.equal(f.months[11], '2026-01');
-  for (const c of ['low', 'mid', 'high']) {
-    assert.equal(f[c][11].byAccount.c, 1000000 + 12 * 70000);
-    assert.equal(f[c][11].byAccount.i, 1000000);
-    assert.equal(f[c][11].total, 1840000 + 1000000 + 500000);
-    assert.equal(f[c][0].liquid, 1070000 + 1000000);
-  }
-});
-
-test('growth compounds to exactly the yearly rate after 12 months, and ordered rates give low <= mid <= high', () => {
-  const f = C.forecast(withRates(fcBase(), 0, 10, 20), '2025-01');
-  assert.equal(f.low[11].byAccount.i, 1000000);
-  assert.equal(f.mid[11].byAccount.i, 1100000);
-  assert.equal(f.high[11].byAccount.i, 1200000);
-  assert.equal(f.mid[5].byAccount.i, Math.round(1000000 * Math.sqrt(1.1))); // half a year
-  for (let k = 0; k < 12; k++) assert.ok(f.low[k].total <= f.mid[k].total && f.mid[k].total <= f.high[k].total);
-  assert.equal(f.mid[11].byAccount.c, 1000000); // cash does not grow
-});
-
-test('a negative growth rate shrinks the account', () => {
-  const f = C.forecast(withRates(fcBase(), -10, -10, -10), '2025-01');
-  assert.equal(f.mid[11].byAccount.i, 900000);
-});
-
-test('forecast rows add up: liquid + reserved + property = total', () => {
-  const f = C.forecast(withRates(fcBase({ plan: [plan('x', { amount: 3333 })] }), 1, 3.3, 7.7, 3), '2025-01');
-  for (const c of ['low', 'mid', 'high']) for (const m of f[c]) {
-    assert.equal(m.total, m.liquid + m.reserved + m.property);
-    assert.equal(m.liquid, m.byAccount.c + m.byAccount.i);
-  }
-});
-
-test('yearly items fall in the month of their start, every year', () => {
-  const f = C.forecast(withRates(fcBase({ plan: [plan('y', { every: 'year', amount: 120000, start: '2025-03' })] }), 0, 0, 0, 2), '2025-01');
-  const c = f.mid.map(m => m.byAccount.c);
-  assert.equal(c[0], 1000000); // 2025-02
-  assert.equal(c[1], 880000); // 2025-03
-  assert.equal(c[12], 880000); // 2026-02
-  assert.equal(c[13], 760000); // 2026-03
-  assert.equal(c[23], 760000);
-});
-
-test('start and end months are inclusive', () => {
-  const f = C.forecast(fcBase({ plan: [plan('m', { start: '2025-03', end: '2025-05' })] }), '2025-01');
-  const c = f.mid.map(m => m.byAccount.c);
-  assert.deepEqual([c[0], c[1], c[2], c[3], c[4], c[11]], [1000000, 990000, 980000, 970000, 970000, 970000]);
-});
-
-test('an unpaid payment without a due month is reported, not guessed', () => {
-  const d = fcBase({ properties: [prop()], payments: [pay('u', { paid: false, amount: 50000 })] });
-  const f = C.forecast(d, '2025-01');
-  assert.deepEqual(f.issues, [{ type: 'noDueMonth', paymentId: 'u' }]);
-  assert.equal(f.mid[11].byAccount.c, 1000000);
-});
-
-test('unpaid payments fall in their due month: cash comes out of the account, a loan payment raises the loan', () => {
-  const d = fcBase({
-    properties: [prop('p', { price: 1000000 })],
-    payments: [pay('u1', { paid: false, due: '2025-04', amount: 200000 }), pay('u2', { paid: false, due: '2025-06', amount: 800000, source: 'loan', accountId: '' })]
-  });
-  const f = C.forecast(d, '2025-01');
-  const at = m => f.mid[f.months.indexOf(m)];
-  assert.equal(at('2025-03').byAccount.c, 1000000);
-  assert.equal(at('2025-04').byAccount.c, 800000);
-  assert.equal(at('2025-04').property, 200000);
-  assert.equal(at('2025-04').total, 800000 + 1000000 + 500000 + 200000); // moved, not lost
-  assert.equal(at('2025-06').property, 200000); // 1,000,000 paid in less 800,000 borrowed
-  assert.deepEqual(f.issues, []);
-});
-
-test('a payment without an account is reported and left out', () => {
-  const d = fcBase({ properties: [prop()], payments: [pay('u', { paid: false, due: '2025-04', accountId: '' })] });
-  const f = C.forecast(d, '2025-01');
-  assert.deepEqual(f.issues, [{ type: 'noAccount', paymentId: 'u' }]);
-});
-
-test('shortfall: the first month an account goes below zero, and by how much', () => {
-  const d = data({ accounts: [acct('c')], months: [month('2025-01', { c: 100000 })], plan: [plan('o', { amount: 60000 })] });
-  const f = C.forecast(d, '2025-01');
-  assert.equal(f.mid[0].byAccount.c, 40000);
-  assert.equal(f.mid[1].byAccount.c, -20000); // not clamped
-  assert.equal(f.shortfalls.length, 3); // one per case, not one per month
-  assert.deepEqual(f.shortfalls.find(s => s.case === 'mid'), { case: 'mid', accountId: 'c', month: '2025-03', amount: 20000 });
-});
-
-test('a plan item on a closed account is skipped and reported', () => {
-  const d = data({ accounts: [acct('c'), acct('x', 'cash', { closedFrom: '2025-01' })], months: [month('2025-01', { c: 10, x: 500 })], plan: [plan('p1', { accountId: 'x', dir: 'in' })] });
-  const f = C.forecast(d, '2025-01');
-  assert.equal(f.mid[11].byAccount.x, 0);
-  assert.deepEqual(f.issues, [{ type: 'planOnClosedAccount', planId: 'p1' }]);
-});
-
-test('forecast with no recorded month says so', () => {
-  const f = C.forecast(data(), '2025-01');
-  assert.equal(f.start, null);
-  assert.deepEqual(f.mid, []);
-  assert.deepEqual(f.issues, [{ type: 'noData' }]);
-});
-
 /* ---------- change() on random data ---------- */
 test('change(): the parts always add up to the total, on random data', () => {
   const rnd = rng(7);
@@ -438,6 +300,15 @@ test('shape(): a zero first value uses the first non-zero value as the base; a n
 });
 
 /* ---------- clean ---------- */
+test('home payments: named, with their share of the price, in the first recorded month that includes them', () => {
+  const d = data({ accounts: [acct('c')], months: [month('2025-01', { c: 9 }), month('2025-02', { c: 9 }, { asOf: '2025-02-10' }), month('2025-04', { c: 9 }), month('2025-05', { c: 9 })], properties: [prop('p', { price: 1000000 })],
+    payments: [pay('a', { label: 'Booking fee', date: '2025-02-05', amount: 50000 }), pay('b', { label: 'Balance', date: '2025-02-20', amount: 150000, source: 'cpf' }), pay('c', { label: 'Stage', date: '2025-03-20', amount: 25000 }),
+      pay('x', { date: '2025-02-05', amount: 9000, kind: 'cost' }), pay('y', { date: '2025-02-05', amount: 100000, source: 'loan' }), pay('z', { paid: false, due: '2025-02' })] });
+  const r = C.history(d, '2025-05').filter(x => x.recorded);
+  assert.deepEqual(r.map(x => x.homeFor), [null, { count: 1, label: 'Booking fee', pct: 5 }, { count: 2, label: 'Balance', pct: 17.5 }, null]);
+  assert.deepEqual(r.map(x => x.homePaid), [0, 50000, 225000, 225000]);
+});
+
 test('clean(): checks ids, dates, kinds and lengths, drops unknown fields, last duplicate wins', () => {
   const raw = {
     accounts: [
@@ -450,7 +321,7 @@ test('clean(): checks ids, dates, kinds and lengths, drops unknown fields, last 
     ],
     properties: [prop('p', { loan: { ratePct: 5, termMonths: 0 } }), prop('p2', { price: 5, loan: null }), { id: 'p3', price: 'x', bookedOn: '2025-01-01' }],
     salary: [{ id: 's', from: '2025-1', monthly: 1 }], bonuses: [{ id: 'b', paidOn: '2025-01', amount: 5, kind: 'stock' }],
-    plan: [plan('ok'), plan('bad', { every: 'week' })],
+    plan: [{ id: 'ok', label: 'x' }],   // from older versions: ignored
     settings: { rates: { low: -150, mid: 3, high: 'x' }, years: 99, token: 'secret' }
   };
   const { data: d, skipped } = C.clean(raw);
@@ -465,8 +336,7 @@ test('clean(): checks ids, dates, kinds and lengths, drops unknown fields, last 
   assert.deepEqual(d.payments.map(p => p.id), ['pok']);
   assert.deepEqual(d.properties.map(p => p.id), ['p2']);
   assert.deepEqual([d.salary.length, d.bonuses.length], [0, 0]);
-  assert.deepEqual(d.plan.map(p => p.id), ['ok']);
-  assert.deepEqual(d.settings, { rates: { low: 0, mid: 3, high: 8 }, years: 10 });
+  assert.deepEqual([d.plan, d.settings], [undefined, undefined]);
   assert.ok(skipped.length >= 10);
   assert.ok(skipped.every(s => typeof s.coll === 'string' && typeof s.why === 'string'));
 });
@@ -491,12 +361,13 @@ test('clean(): inherited properties are ignored', () => {
 });
 
 test('no function changes its input', () => {
-  const d = deepFreeze(JSON.parse(JSON.stringify(fcBase({
+  const d = deepFreeze(JSON.parse(JSON.stringify(data({
+    accounts: [acct('c'), acct('r', 'reserved')], months: [month('2025-01', { c: 1000000, r: 500000 })],
     properties: [prop('p', { loan: { ratePct: 3, termMonths: 24 }, payFrom: 'c', values: [{ month: '2025-01', value: 5 }] })],
     payments: [pay('a', { date: '2025-01-05', amount: 1000, source: 'loan', accountId: '' }), pay('u', { paid: false, due: '2025-05' })],
-    plan: [plan('x')], salary: [{ id: 's', from: '2024-01', title: 't', monthly: 5, note: '' }], bonuses: []
+    salary: [{ id: 's', from: '2024-01', title: 't', monthly: 5, note: '' }], bonuses: []
   }))));
-  C.clean(d); C.history(d, '2025-06'); C.change(d, '2025-01', '2025-01'); C.earnings(d, '2025-06'); C.property(d, 'p', '2025-06'); C.forecast(d, '2025-06'); C.shape([1, 2]);
+  C.clean(d); C.history(d, '2025-06'); C.change(d, '2025-01', '2025-01'); C.earnings(d, '2025-06'); C.property(d, 'p', '2025-06'); C.shape([1, 2]);
 });
 
 function junk(rnd, depth = 0) {
@@ -533,7 +404,7 @@ test('clean(): random junk never throws, and cleaning twice gives the same resul
     const once = C.clean(raw);
     assert.deepEqual(C.clean(once.data).data, once.data);
     assert.deepEqual(C.clean(once.data).skipped, []);
-    assert.doesNotThrow(() => { C.history(raw, '2025-06'); C.change(raw, '2025-01', '2025-02'); C.earnings(raw, '2025-06'); C.property(raw, 'a', '2025-06'); C.forecast(raw, '2025-06'); C.shape(raw); });
+    assert.doesNotThrow(() => { C.history(raw, '2025-06'); C.change(raw, '2025-01', '2025-02'); C.earnings(raw, '2025-06'); C.property(raw, 'a', '2025-06'); C.shape(raw); });
   }
 });
 
@@ -546,7 +417,7 @@ test('clean(): a record that throws when read is skipped, not fatal', () => {
 });
 
 /* ---------- speed ---------- */
-test('40 years of months, 30 accounts and a 30-year forecast run well under 100 ms', () => {
+test('40 years of months, 30 accounts and 60 payments run well under 100 ms', () => {
   const accounts = Array.from({ length: 30 }, (_, k) => acct('acc' + k, ['cash', 'investments', 'cpf', 'reserved'][k % 4], { grows: k % 4 === 1, order: k }));
   const months = [];
   for (let k = 0; k < 480; k++) {
@@ -556,38 +427,17 @@ test('40 years of months, 30 accounts and a 30-year forecast run well under 100 
   const properties = [prop('p', { loan: { ratePct: 3.5, termMonths: 300 }, payFrom: 'acc0', keysOn: '2005-06-01', values: [{ month: '2010-01', value: 1500000 }] }), prop('q', { loan: { ratePct: 0, termMonths: 120 }, payFrom: 'acc0' })];
   const payments = [];
   for (let k = 0; k < 60; k++) payments.push(pay('pay' + k, { propertyId: k % 2 ? 'p' : 'q', date: (1990 + k) + '-03-01', amount: 10000, source: k % 3 ? 'loan' : 'cash', accountId: 'acc0', paid: k < 40, due: '2030-01' }));
-  const planItems = Array.from({ length: 20 }, (_, k) => plan('pl' + k, { accountId: 'acc' + k, dir: k % 2 ? 'in' : 'out', amount: 1000, start: '2020-01', every: k % 5 ? 'month' : 'year' }));
-  const d = data({ accounts, months, properties, payments, plan: planItems, settings: { rates: { low: 1, mid: 4, high: 7 }, years: 30 } });
-  C.history(d, '2026-01'); C.forecast(d, '2026-01'); // warm up
+  const d = data({ accounts, months, properties, payments });
+  C.history(d, '2026-01'); // warm up
   let t = performance.now();
   const rows = C.history(d, '2026-01');
   const tHistory = performance.now() - t;
   t = performance.now();
-  const f = C.forecast(d, '2026-01');
-  const tForecast = performance.now() - t;
-  t = performance.now();
   C.clean(d);
   const tClean = performance.now() - t;
-  console.log(`# clean ${tClean.toFixed(1)} ms, history ${tHistory.toFixed(1)} ms, forecast ${tForecast.toFixed(1)} ms`);
+  console.log(`# clean ${tClean.toFixed(1)} ms, history ${tHistory.toFixed(1)} ms`);
   assert.equal(rows.length, 480);
-  assert.equal(f.mid.length, 360);
-  assert.ok(tHistory < 100 && tForecast < 100 && tClean < 100);
-});
-
-test('after the keys the market estimate is held, so the forecast starts where history ends', () => {
-  const d = data({ accounts: [acct('c')], months: [month('2025-06', { c: 500000 })],
-    properties: [prop('p', { keysOn: '2025-05-10', values: [{ month: '2025-06', value: 1300000 }] })],
-    payments: [pay('a', { amount: 900000, date: '2025-02-01' }), pay('b', { amount: 100000, paid: false, due: '2025-08' })] });
-  const h = C.history(d, '2025-06')[0], f = C.forecast(d, '2025-06');
-  assert.equal(h.property, 1300000); assert.equal(f.mid[0].property, 1300000); assert.equal(f.mid[0].total, h.total);
-  assert.equal(f.mid[1].property, 1300000); assert.equal(f.mid[1].liquid, 400000); // the last payment does not raise the estimate
-});
-
-test('a payment due this month is not overdue, one from an earlier month is', () => {
-  const d = data({ accounts: [acct('c')], months: [month('2025-06', { c: 500000 })], properties: [prop()],
-    payments: [pay('now', { paid: false, due: '2025-06' }), pay('late', { paid: false, due: '2025-05' })] });
-  const f = C.forecast(d, '2025-06');
-  assert.deepEqual(f.issues, [{ type: 'overdue', paymentId: 'late' }]); assert.equal(f.mid[0].liquid, 498000);
+  assert.ok(tHistory < 100 && tClean < 100);
 });
 
 test('a year counts as complete in December, and then compares with the year before', () => {
@@ -595,17 +445,6 @@ test('a year counts as complete in December, and then compares with the year bef
   const last = now => C.earnings(d, now).years.at(-1);
   assert.deepEqual([last('2025-11').partial, last('2025-11').changePct], [true, null]);
   assert.deepEqual([last('2025-12').partial, last('2025-12').changePct], [false, 50]);
-});
-
-test('a loan whose first payment lies in the forecast is repaid from the month after, in full', () => {
-  const d = data({ accounts: [acct('c')], months: [month('2025-01', { c: 100000000 })], properties: [prop('p', { price: 100000000, loan: { ratePct: 1, termMonths: 360 }, payFrom: 'c' })],
-    payments: [pay('l', { source: 'loan', accountId: '', amount: 60000000, paid: false, due: '2025-03' })], settings: { rates: { low: 0, mid: 0, high: 0 }, years: 30 } });
-  const f = C.forecast(d, '2025-01').mid, r = 1 / 1200, pm = Math.round(60000000 * r / (1 - Math.pow(1 + r, -360)));
-  assert.deepEqual(f.slice(0, 3).map(m => m.repayment), [0, 0, pm]);
-  assert.ok(f.slice(2).every(m => m.repayment === pm));
-  const paid = 100000000 - f.at(-1).liquid; assert.ok(Math.abs(paid - f.length * pm + 2 * pm) <= f.length / 2, 'every repayment left the account');
-  // one month before the last two repayments the loan is nearly gone: the property is then almost fully owned
-  assert.ok(f.at(-1).property > 60000000 - 3 * pm);
 });
 
 test('earnings: base pay and bonus have their own yearly change', () => {

@@ -18,11 +18,11 @@ const WARN = 'If you forget this passphrase, nobody can recover your figures. Ke
 const CANNOT_SYNC = 'Altitude must sync before Wealth can be set up. Check your connection and try again.';
 const WRONG = 'That passphrase is not correct. Try again.';
 const OTHER_KEY = 'Some figures were saved with a different passphrase. Enter it to bring them together.';
-const SUBS = [['overview', 'Overview'], ['property', 'Property'], ['salary', 'Salary'], ['plan', 'Plan']];
+const SUBS = [['overview', 'Overview'], ['property', 'Property'], ['salary', 'Salary']];
 
 let H = null;
 const M = {
-  money: null, phase: 'idle', sub: 'overview', range: 'all', cmp: 'year', year: null, showFc: false, data: null, hist: [], fc: null, status: null, skipped: 0, fail: false, saved: false,
+  money: null, phase: 'idle', sub: 'overview', scroll: 0, cmp: 'year', year: null, data: null, hist: [], status: null, skipped: 0, fail: false,
   now: '', busy: false, msg: '', table: {}, detach: null, lastKey: '', hiddenMem: false, unsub: null, readout: null, drawn: 0
 };
 const h = (...a) => H.h(...a);
@@ -268,18 +268,15 @@ function refreshData() {
   const m = M.money;
   M.status = m ? m.status() : null;
   M.fail = false;
-  if (!m || M.status.state !== 'open') { M.data = null; M.hist = []; M.fc = null; M.skipped = 0; return; }
+  if (!m || M.status.state !== 'open') { M.data = null; M.hist = []; M.skipped = 0; return; }
   const raw = {};
-  ['accounts', 'months', 'properties', 'payments', 'salary', 'bonuses', 'plan'].forEach(c => { raw[c] = m.list(c); });
-  const set = m.list('settings'), saved = set.find(x => x.id === 'main') || set[0] || null;
-  raw.settings = saved; M.saved = !!saved;
+  ['accounts', 'months', 'properties', 'payments', 'salary', 'bonuses'].forEach(c => { raw[c] = m.list(c); });
   M.now = curMonth();
   try {
     const c = calc().clean(raw);
     M.data = c.data; M.skipped = c.skipped.length;
     M.hist = calc().history(M.data, M.now);
-    M.fc = calc().forecast(M.data, M.now);
-  } catch (e) { M.fail = true; M.data = null; M.hist = []; M.fc = null; }
+  } catch (e) { M.fail = true; M.data = null; M.hist = []; }
 }
 const recorded = () => M.hist.filter(r => r.recorded);
 const lastRec = () => { const l = recorded(); return l.length ? l[l.length - 1] : null; };
@@ -287,7 +284,6 @@ const prevOf = r => { const l = recorded(), i = l.findIndex(x => x.month === r.m
 const byOrder = (a, b) => (a.order - b.order) || a.name.localeCompare(b.name);
 const isOpenIn = (a, month) => !a.closedFrom || a.closedFrom > month;
 const openAccountsIn = month => M.data.accounts.filter(a => isOpenIn(a, month)).sort(byOrder);
-const accName = id => { const a = M.data.accounts.find(x => x.id === id); return a ? a.name : 'an account'; };
 const theProperty = () => M.data.properties.slice().sort((a, b) => a.id < b.id ? -1 : 1)[0] || null;
 
 async function ensureOpen() {
@@ -416,7 +412,7 @@ function appScreen() {
     ev.preventDefault(); M.sub = k; render(true); $('mo-tab-' + k).focus();
   });
   nodes.push(h('div', { class: 'subbar' }, tabs, mainAction()));
-  const body = M.data ? (M.sub === 'property' ? viewProperty() : M.sub === 'salary' ? viewSalary() : M.sub === 'plan' ? viewPlan() : viewOverview()) : h('p', { class: 'muted' }, 'Nothing to show yet.');
+  const body = M.data ? (M.sub === 'property' ? viewProperty() : M.sub === 'salary' ? viewSalary() : viewOverview()) : h('p', { class: 'muted' }, 'Nothing to show yet.');
   nodes.push(h('div', { id: 'moPanel', role: 'tabpanel', 'aria-labelledby': 'mo-tab-' + M.sub, class: 'mo-panel' }, body));
   if (M.sub === 'overview') nodes.push(h('div', { class: 'sheet-actions mo-foot' }, btn('Load figures from a file', () => openImport(), 'quiet'), btn('Lock and security', () => openSecurity(), 'quiet')));
   return nodes;
@@ -427,7 +423,7 @@ function mainAction() {
   if (M.sub === 'overview') return lastRec() ? btn('Update balances', () => openMonthForm(), 'primary') : null;
   if (M.sub === 'property') { const p = theProperty(); return p ? btn('Add payment', () => openPaymentForm({ propertyId: p.id }), 'primary') : null; }
   if (M.sub === 'salary') return M.data.salary.length || M.data.bonuses.length ? btn(M.data.salary.length ? 'Add raise' : 'Add pay', () => openSalaryForm(), 'primary') : null;
-  return btn('Add to plan', () => openPlanForm({ dir: 'in' }), 'primary');
+  return null;
 }
 const secHead = (title, ...right) => h('div', { class: 'mo-chart-head' }, h('h2', { class: 'mo-h2' }, title), ...right);
 /* A change: arrow, words for screen readers, text. d decides the direction; tone 'plain' leaves out the colours. */
@@ -462,7 +458,7 @@ function compareWith(key, last) {
 }
 function changeNote(ch) {
   const moved = (ch.parts.find(p => p.key === 'property') || { amount: 0 }).amount, liquid = (ch.parts.find(p => p.key === 'liquid') || { amount: 0 }).amount, out = [];
-  if (moved > 0 && liquid < 0) out.push(usd(moved) + ' moved into property.');
+  if (moved > 0 && liquid < 0) out.push(usd(moved) + ' went towards your home.');
   if (ch.costs > 0) out.push(usd(ch.costs) + ' was spent on property costs.');
   return out.join(' ');
 }
@@ -484,20 +480,15 @@ function viewOverview() {
   if (!base && prevOf(last)) { M.cmp = 'prev'; base = prevOf(last); }   // the chosen month was deleted
   const ch = base ? calc().change(M.data, base.month, last.month) : null, note = ch ? changeNote(ch) : '';
   const pct = ch && base.total > 0 ? ch.total / base.total * 100 : null;
-  const gaps = M.hist.filter(r => !r.recorded).length, hasFc = !!(M.fc && M.fc.months.length), show = hasFc && M.showFc;
-  const ranges = recorded().length > 24 ? h('div', { class: 'mo-ranges', role: 'group', 'aria-label': 'Time range' }, [['1y', '1 year'], ['5y', '5 years'], ['all', 'All']].map(([k, l]) =>
-    h('button', { type: 'button', class: 'btn small', 'aria-pressed': String(M.range === k), onclick: () => { M.range = k; render(true); } }, l))) : null;
-  const fcBtn = hasFc ? btn(show ? 'Hide forecast' : 'Show forecast', () => { M.showFc = !show; render(true); const b = $('moFc'); if (b) b.focus(); }, 'small quiet') : null;
-  if (fcBtn) fcBtn.id = 'moFc';
+  const gaps = M.hist.filter(r => !r.recorded).length;
   out.append(card(
     headline('Net worth, ' + monthLong(last.month), usd(last.total),
       ch ? chip(ch.total, ch.total === 0 ? 'No change' : usd(Math.abs(ch.total)) + (pct == null ? '' : ' (' + signed(pct) + ')')) : null, ch ? h('span', { class: 'mo-vs' }, 'compared with ' + monthLabel(base.month)) : null),
     note ? h('p', { class: 'sec-note' }, note) : null,
-    h('div', { class: 'mo-chart-head' }, base ? compareControl(last) : null, ranges, fcBtn),
+    h('div', { class: 'mo-chart-head' }, base ? compareControl(last) : null),
     h('div', { class: 'mo-chart', id: 'moChart' }), h('div', { class: 'mo-readout', id: 'moReadout' }, h('p', { class: 'muted' }, HINT)),
-    show ? h('p', { class: 'sec-note' }, 'An estimate based on your plan and growth rates. Actual results will differ.') : null,
-    gaps ? h('p', { class: 'sec-note' }, plural(gaps, 'month has', 'months have') + ' no figures. They show as gaps in the chart.') : null,
-    tableToggle('overview', () => mc().table({ kind: 'overview', history: M.hist, forecast: show ? M.fc : null, range: M.range, now: M.now }))));
+    gaps ? h('p', { class: 'sec-note' }, plural(gaps, 'month has', 'months have') + ' no figures. A change in grey is since the last month that has some.') : null,
+    tableToggle('overview', () => mc().table({ kind: 'overview', history: M.hist }))));
   const mixBox = h('div', { class: 'mo-bar' }); mixBox.innerHTML = mc().mix(last);
   out.append(h('div', { class: 'mo-two' }, h('div', { class: 'mo-col' }, card(secHead('What it is made of'), mixBox), monthsBlock()), accountsBlock(last, base)));
   return out;
@@ -524,33 +515,18 @@ function monthsBlock() {
     h('ul', { class: 'mo-list' }, shown.map(r => h('li', null, h('span', { class: 'mo-li-name' }, monthLabel(r.month), r.note ? h('span', { class: 'muted mo-sub-t' }, r.note) : null),
       h('span', { class: 'mo-num' }, usd(r.total)), h('button', { type: 'button', class: 'btn small quiet', 'aria-label': 'Edit ' + monthLabel(r.month), onclick: () => openMonthForm({ month: r.month }) }, 'Edit')))));
 }
-function markers() {
-  const out = [];
-  H.moments().forEach(e => {
-    if (e.track === 'career' && (e.type === 'promotion' || e.type === 'role') && /^\d{4}-\d{2}$/.test(e.date)) out.push({ id: 'm:' + e.id, month: e.date, icon: e.type === 'promotion' ? 'up' : 'swap', label: e.title, kind: 'career' });
-  });
-  M.data.properties.forEach(p => {
-    if (p.bookedOn) out.push({ id: 'p:' + p.id + ':booked', month: p.bookedOn.slice(0, 7), icon: 'home', label: 'Home booked', kind: 'property' });
-    const k = p.keysOn ? p.keysOn.slice(0, 7) : p.keysExpected;
-    if (k) out.push({ id: 'p:' + p.id + ':keys', month: k, icon: 'home', label: p.keysOn ? 'Keys received' : 'Keys expected', kind: 'property' });
-  });
-  return out;
-}
-function markerAction(id) {
-  if (id.indexOf('m:') === 0) H.openMoment(id.slice(2));
-  else if (id.indexOf('p:') === 0) { M.sub = 'property'; render(true); const t = $('mo-tab-property'); if (t) t.focus(); }
-}
-const HINT = 'Point at or touch the chart to see exact figures.';
+const HINT = 'Point at or touch the chart to see exact figures.', HINT_SWIPE = 'Touch a month to see exact figures. Swipe, or drag the bar, for earlier months.';
+const hint = () => { const s = document.querySelector('#moChart .mc-scroll'); return s && s.scrollWidth > s.clientWidth + 2 ? HINT_SWIPE : HINT; };
 function readoutRows(el, title, rows) {
   el.replaceChildren(h('p', { class: 'mo-ro-t' }, title), h('dl', { class: 'mo-ro' }, rows.map(r => h('div', null, h('dt', null, r[0]), h('dd', null, r[1])))));
 }
+const changeText = (d, from) => d === 0 ? 'No change' : (d > 0 ? '+' : '\u2212') + usd(Math.abs(d)) + (from > 0 ? ' (' + signed(d / from * 100) + ')' : '');
 function overviewReadout(months, i) {
   const el = $('moReadout'); if (!el) return;
-  if (i == null) { el.replaceChildren(h('p', { class: 'muted' }, HINT)); return; }
+  if (i == null) { el.style.minHeight = el.offsetHeight + 'px'; el.replaceChildren(h('p', { class: 'muted' }, hint())); return; }   // keep the height: what is below must not jump from under the pointer
   const m = months[i]; if (!m) return;
-  const row = M.hist.find(r => r.month === m.month), fi = M.fc ? M.fc.months.indexOf(m.month) : -1;
-  if (row && row.recorded) readoutRows(el, monthLabel(m.month), [['Savings and investments', usd(row.liquid)], ['Property', usd(row.property)]].concat(row.reserved ? [['Set aside', usd(row.reserved)]] : [], [['Net worth', usd(row.total)]]));
-  else if (fi >= 0) readoutRows(el, monthLabel(m.month) + ' \u00b7 estimate', [['Low', usd(M.fc.low[fi].total)], ['Middle', usd(M.fc.mid[fi].total)], ['High', usd(M.fc.high[fi].total)]]);
+  const row = M.hist.find(r => r.month === m.month), was = row && row.recorded ? prevOf(row) : null;
+  if (row && row.recorded) readoutRows(el, monthLabel(m.month), [['Cash', usd(row.groups.cash)], ['Investments', usd(row.groups.investments)], ['CPF', usd(row.groups.cpf)]].concat(row.reserved ? [['Set aside', usd(row.reserved)]] : [], row.property ? [['Home', usd(row.property)]] : [], [['Net worth', usd(row.total)]], was ? [['Change', changeText(row.total - was.total, was.total) + ' from ' + monthLabel(was.month)]] : []));
   else el.replaceChildren(h('p', { class: 'mo-ro-t' }, monthLabel(m.month)), h('p', { class: 'muted' }, 'No figures were recorded for this month.'));
 }
 
@@ -621,54 +597,21 @@ function viewSalary() {
   return out;
 }
 
-/* Plan */
-const ISSUE = {
-  noDueMonth: n => 'The payment \u201c' + n + '\u201d has no expected month. Open it in Property and choose one.',
-  noAccount: n => 'The payment \u201c' + n + '\u201d has no account. Open it in Property and choose where the money comes from.',
-  overdue: n => 'The payment \u201c' + n + '\u201d is past its expected month. It is counted next month. Mark it as paid, or change its month.',
-  missingProperty: n => 'The payment \u201c' + n + '\u201d belongs to a property that is not saved. Add the property again, or remove the payment.',
-  paidWithoutDate: n => 'The payment \u201c' + n + '\u201d is marked as paid but has no date. Open it and add the date.',
-  paymentOnClosedAccount: n => 'The payment \u201c' + n + '\u201d uses a closed account, so it is left out. Choose an open account.',
-  missingAccount: n => '\u201c' + n + '\u201d uses an account that is not saved. Open it and choose an account.',
-  planOnClosedAccount: n => '\u201c' + n + '\u201d uses a closed account, so it is left out. Choose an open account, or reopen the account.',
-  noRepaymentAccount: n => 'Loan repayments for \u201c' + n + '\u201d have no account to come from. Choose one in the property details.'
-};
-function issueText(i) {
-  const f = ISSUE[i.type]; if (!f) return '';
-  let name = '';
-  if (i.paymentId) { const p = M.data.payments.find(x => x.id === i.paymentId); name = p ? p.label || 'Payment' : 'Payment'; }
-  else if (i.planId) { const p = M.data.plan.find(x => x.id === i.planId); name = p ? p.label || 'Plan item' : 'Plan item'; }
-  else if (i.propertyId) { const p = M.data.properties.find(x => x.id === i.propertyId); name = p ? p.name || 'Property' : 'Property'; }
-  return f(name);
-}
-const CASE = { low: 'low', mid: 'middle', high: 'high' };
-const pctText = v => (v < 0 ? '\u2212' : '') + Math.abs(v) + '%';
-function viewPlan() {
-  const out = h('div', { class: 'mo-view' }), fc = M.fc, warn = [];
-  if (fc) {
-    const same = new Map();   // the three estimates often say the same thing: say it once
-    fc.shortfalls.forEach(s => { const t = accName(s.accountId) + ' would run short in ' + monthLong(s.month) + ' by about ' + usd(s.amount); same.set(t, (same.get(t) || []).concat(CASE[s.case])); });
-    same.forEach((c, t) => warn.push(t + (c.length === 3 ? ', whichever growth rate applies.' : ' (' + c.join(' and ') + (c.length > 1 ? ' estimates).' : ' estimate).'))));
-    const iss = fc.issues.map(issueText).filter(Boolean);
-    if (iss.length) { warn.push('The forecast is incomplete: ' + plural(iss.length, 'item needs', 'items need') + ' attention.'); iss.forEach(t => warn.push(t)); }
-  }
-  if (warn.length) out.append(h('div', { class: 'banner mo-warnbox', role: 'group', 'aria-label': 'Forecast warnings' }, h('ul', { class: 'mo-warn-list' }, warn.map(t => h('li', null, t)))));
-  const planCard = (title, dir) => {
-    const items = M.data.plan.filter(x => x.dir === dir);
-    return card(secHead(title),
-      items.length ? h('ul', { class: 'mo-list' }, items.map(x => h('li', null,
-        h('span', { class: 'mo-li-name' }, x.label || 'Untitled', h('span', { class: 'muted mo-sub-t' }, accName(x.accountId) + ', ' + (x.every === 'year' ? 'every year' : 'every month') + ' from ' + monthLabel(x.start) + (x.end ? ' to ' + monthLabel(x.end) : ''))),
-        h('span', { class: 'mo-num' }, usd(x.amount)), h('button', { type: 'button', class: 'btn small quiet', 'aria-label': 'Edit ' + (x.label || 'plan item'), onclick: () => openPlanForm({ id: x.id }) }, 'Edit'))))
-        : h('p', { class: 'muted' }, dir === 'in' ? 'Nothing yet. Add regular amounts such as CPF or a monthly investment.' : 'Nothing yet. Add regular amounts such as a monthly bill.'));
+/* A scroll bar that is always there: an iPad hides its own until the chart is touched. */
+function scrollBar(sc, months) {
+  const over = sc.scrollWidth - sc.clientWidth, el = h('input', { type: 'range', class: 'mo-scroll', min: '0', max: String(over), step: '1', 'aria-label': 'Scroll through the months' });
+  el.style.setProperty('--thumb', Math.max(12, Math.round(sc.clientWidth / sc.scrollWidth * 100)) + '%');
+  const sync = () => {
+    const seen = months.filter(m => m.x >= sc.scrollLeft && m.x <= sc.scrollLeft + sc.clientWidth);
+    el.value = String(Math.round(sc.scrollLeft));
+    if (seen.length) el.setAttribute('aria-valuetext', monthLabel(seen[0].month) + ' to ' + monthLabel(seen[seen.length - 1].month));
   };
-  out.append(h('div', { class: 'mo-two' }, planCard('Coming in', 'in'), planCard('Going out', 'out')));
-  const r = M.data.settings.rates;
-  out.append(card(secHead('Growth rates', btn(M.saved ? 'Edit' : 'Choose rates', () => openRatesForm(), 'small quiet')),
-    h('p', { class: 'sec-note' }, 'Yearly growth, before any new contributions.'),
-    h('div', { class: 'mo-stats' }, stat('Low', pctText(r.low)), stat('Middle', pctText(r.mid)), stat('High', pctText(r.high)), stat('Forecast length', plural(M.data.settings.years, 'year', 'years'))),
-    M.saved ? null : h('p', { class: 'sec-note' }, 'These are starting values, not advice. Choose the rates you want to plan with.'),
-    h('p', { class: 'sec-note' }, 'An estimate based on your plan and growth rates. Actual results will differ.')));
-  return out;
+  el.addEventListener('input', () => { sc.scrollLeft = +el.value; });
+  el.addEventListener('keydown', ev => {   // a key press moves one month, not one pixel
+    const d = ev.key === 'ArrowLeft' || ev.key === 'ArrowDown' ? -1 : ev.key === 'ArrowRight' || ev.key === 'ArrowUp' ? 1 : 0; if (!d) return;
+    ev.preventDefault(); sc.scrollLeft += d * (sc.scrollWidth / months.length);
+  });
+  return { el, sync };
 }
 
 /* ---------- drawing the charts: at the width they have, again when the width or the colours change ---------- */
@@ -680,12 +623,21 @@ function drawCharts() {
   M.drawn = w;
   try {
     if (M.sub === 'overview') {
-      const res = mc().overview({ history: M.hist, forecast: M.showFc ? M.fc : null, markers: markers(), width: w, range: M.range, now: M.now, compare: lastRec() ? (compareWith(M.cmp, lastRec()) || {}).month : '' });
-      box.innerHTML = res.svg;
-      const svg = box.querySelector('svg');
-      if (svg) M.detach = mc().attachReadout(svg, { months: res.months, onMove: i => overviewReadout(res.months, i) });
-      box.onclick = ev => { const g = ev.target.closest && ev.target.closest('.mc-mk'); if (g) markerAction(g.getAttribute('data-id') || ''); };
-      box.onkeydown = ev => { if (ev.key !== 'Enter' && ev.key !== ' ') return; const g = ev.target.closest && ev.target.closest('.mc-mk'); if (g) { ev.preventDefault(); markerAction(g.getAttribute('data-id') || ''); } };
+      const res = mc().overview({ history: M.hist, width: w, compare: lastRec() ? (compareWith(M.cmp, lastRec()) || {}).month : '' });
+      box.innerHTML = res.legend + '<div class="mc-scroll">' + res.svg + '</div>';
+      const svg = box.querySelector('svg.mc-overview'), sc = box.querySelector('.mc-scroll');
+      const over = sc.scrollWidth - sc.clientWidth, bar = over > 2 ? scrollBar(sc, res.months) : null;
+      if (bar) box.append(bar.el);
+      sc.scrollLeft = sc.scrollWidth - sc.clientWidth - M.scroll;   // the latest month first; a redraw keeps the place
+      sc.addEventListener('scroll', () => { if (sc.isConnected) M.scroll = Math.max(0, sc.scrollWidth - sc.clientWidth - sc.scrollLeft); if (bar) bar.sync(); }, { passive: true });
+      if (bar) bar.sync();
+      overviewReadout(res.months, null); $('moReadout').style.minHeight = '';
+      if (svg) M.detach = mc().attachReadout(svg, { months: res.months, onMove: i => {
+        overviewReadout(res.months, i);
+        const x = i == null ? null : res.months[i].x;   // arrow keys: bring the month into view
+        if (x != null && (x < sc.scrollLeft + 20 || x > sc.scrollLeft + sc.clientWidth - 20)) sc.scrollLeft = x - sc.clientWidth / 2;
+      } });
+      box.onclick = box.onkeydown = null;
     } else if (M.sub === 'salary') {
       const ys = calc().earnings(M.data, M.now).years, res = mc().salary({ earnings: { years: ys }, width: w, selected: M.year == null && ys.length ? ys[ys.length - 1].year : M.year });
       box.innerHTML = res.svg;
@@ -808,7 +760,7 @@ function openAccountsList(o) {
   GROUPS.forEach(([g, label]) => {
     const list = all.filter(a => a.group === g); if (!list.length) return;
     nodes.push(h('div', { class: 'mo-group' }, h('h3', null, label), h('ul', { class: 'mo-list' }, list.map((a, i) => h('li', null,
-      h('span', { class: 'mo-li-name' }, a.name, a.closedFrom ? h('span', { class: 'muted mo-sub-t' }, 'Closed from ' + monthLabel(a.closedFrom)) : (a.grows ? h('span', { class: 'muted mo-sub-t' }, 'Growth rates apply') : null)),
+      h('span', { class: 'mo-li-name' }, a.name, a.closedFrom ? h('span', { class: 'muted mo-sub-t' }, 'Closed from ' + monthLabel(a.closedFrom)) : null),
       h('button', { type: 'button', class: 'btn small', 'aria-label': 'Move ' + a.name + ' up', disabled: i === 0, onclick: () => moveAccount(list, i, -1, o) }, '\u2191'),
       h('button', { type: 'button', class: 'btn small', 'aria-label': 'Move ' + a.name + ' down', disabled: i === list.length - 1, onclick: () => moveAccount(list, i, 1, o) }, '\u2193'),
       h('button', { type: 'button', class: 'btn small', 'aria-label': 'Edit ' + a.name, onclick: () => openAccountForm(a.id, { back: () => openAccountsList(o), keep: true }) }, 'Edit'))))));
@@ -832,7 +784,6 @@ function openAccountForm(id, o) {
   const nameF = textField('Name', { max: 40, value: a ? a.name : '', required: true, reqMsg: 'Give this account a name.' });
   const groupF = selectField('Group', GROUP_OPTS, a ? a.group : 'cash');
   const setHelp = h('p', { class: 'sec-note' }, 'Set aside for property: Reserved for a payment that has not been made. Counted in your net worth, not in savings.');
-  const growsF = checkField('Growth rates apply', { checked: a ? a.grows : false, help: 'The forecast grows this account at the growth rates you choose in Plan.' });
   const st = statusLine(), saveB = saveBtn('Save');
   const back = () => { if (o.back) o.back(); else closeSheet(); };
   const showHelp = () => { setHelp.hidden = groupF.read() !== 'reserved'; };
@@ -862,12 +813,12 @@ function openAccountForm(id, o) {
         }, 'danger')));
     }
   }
-  const form = formEl([nameF.el, groupF.el, setHelp, growsF.el, ...extra, st.el, actions(sp(), h('button', { type: 'button', class: 'btn', onclick: back }, 'Cancel'), saveB)], async () => {
+  const form = formEl([nameF.el, groupF.el, setHelp, ...extra, st.el, actions(sp(), h('button', { type: 'button', class: 'btn', onclick: back }, 'Cancel'), saveB)], async () => {
     const name = nameF.read(); if (name == null) { nameF.input.focus(); return; }
     if (M.data.accounts.some(x => x.id !== id && x.name.toLowerCase() === name.toLowerCase())) { setErr(nameF, 'You already have an account with this name.'); nameF.input.focus(); return; }
     await guarded(st, [saveB], async () => {
       const order = a ? a.order : M.data.accounts.reduce((m, x) => Math.max(m, x.order), -10) + 10;
-      await savePath('accounts', id || newId('a'), { name, group: groupF.read(), grows: growsF.read(), order, closedFrom: a ? a.closedFrom || '' : '' });
+      await savePath('accounts', id || newId('a'), { name, group: groupF.read(), grows: !!(a && a.grows), order, closedFrom: a ? a.closedFrom || '' : '' });
       back(); return true;
     });
   });
@@ -882,8 +833,6 @@ function openPropertyForm(id) {
   const bookF = dayField('Booked on', { value: p ? p.bookedOn : '' });
   const keysOnF = dayField('Keys received on', { value: p ? p.keysOn : '', optional: true, help: 'Leave empty until you have the keys.' });
   const keysExpF = monthField('Keys expected in', { value: p ? p.keysExpected : '', blank: 'Not set' });
-  const accts = openAccountsIn('9999-12');
-  const payF = selectField('Pay loan repayments from', [['', 'Not chosen']].concat(accts.map(a => [a.id, a.name])), p ? p.payFrom : '');
   const loanC = checkField('I have a bank loan', { checked: !!(p && p.loan) });
   const rateF = pctField('Yearly interest rate (%)', { value: p && p.loan ? p.loan.ratePct : '', lo: 0, hi: 30 });
   const termF = intField('Loan term in months', { value: p && p.loan ? p.loan.termMonths : '', lo: 1, hi: 600, help: 'For example, 300 for 25 years.' });
@@ -891,7 +840,7 @@ function openPropertyForm(id) {
   const showLoan = () => { loanBox.hidden = !loanC.input.checked; };
   loanC.input.addEventListener('change', showLoan); showLoan();
   const st = statusLine(), saveB = saveBtn('Save');
-  const form = formEl([nameF.el, priceF.el, bookF.el, keysOnF.el, keysExpF.el, payF.el, loanC.el, loanBox, st.el, actions(sp(), cancelBtn(), saveB)], async () => {
+  const form = formEl([nameF.el, priceF.el, bookF.el, keysOnF.el, keysExpF.el, loanC.el, loanBox, st.el, actions(sp(), cancelBtn(), saveB)], async () => {
     const name = nameF.read(), price = priceF.read(), booked = bookF.read(), keysOn = keysOnF.read(), keysExp = keysExpF.read();
     let rate = null, term = null;
     if (loanC.read()) { rate = rateF.read(); term = termF.read(); }
@@ -899,7 +848,7 @@ function openPropertyForm(id) {
     if (price.cents <= 0) { setErr(priceF, 'Enter the price of the property.'); return; }
     await guarded(st, [saveB], async () => {
       await savePath('properties', id || newId('h'), { name, price: price.cents, bookedOn: booked, keysOn, keysExpected: keysOn ? '' : keysExp, values: p ? p.values : [], loan: loanC.read() ? { ratePct: rate, termMonths: term } : null,
-        loanBalances: p ? p.loanBalances : [], payFrom: payF.read() });
+        loanBalances: p ? p.loanBalances : [], payFrom: p ? p.payFrom : '' });
       closeSheet(); return true;
     });
   });
@@ -913,19 +862,18 @@ function openPaymentForm(o) {
   const kindF = selectField('What is it?', [['price', 'Part of the price'], ['cost', 'A cost, such as stamp duty or fees']], p ? p.kind : keep.kind || 'price');
   const amtF = amountField('Amount', { cents: p ? p.amount : null });
   const srcF = selectField('Paid from', [['cash', 'Cash'], ['cpf', 'CPF'], ['loan', 'Bank loan']], p ? p.source : keep.source || 'cash');
-  const accF = selectField('Account', [['', 'No account']].concat(openAccountsIn('9999-12').map(a => [a.id, a.name])), p ? p.accountId : keep.accountId || '', { help: 'Without an account, the forecast leaves this payment out.' });
   const paidF = selectField('Status', [['no', 'Expected'], ['yes', 'Paid']], p ? (p.paid ? 'yes' : 'no') : keep.paid || 'no');
   const dateF = dayField('Date paid', { value: p ? p.date : '', max: dayNow(), maxMsg: 'Choose a day that has happened.', optional: true, help: 'A payment marked as paid without a date is not counted yet.' });
-  const dueF = monthField('Expected in', { value: p ? p.due : keep.due || '', blank: 'Not set', help: 'Without an expected month, the forecast leaves this payment out.' });
-  const sync = () => { dateF.el.hidden = paidF.read() !== 'yes'; dueF.el.hidden = paidF.read() === 'yes'; accF.el.hidden = srcF.read() === 'loan'; };
-  paidF.input.addEventListener('change', sync); srcF.input.addEventListener('change', sync); sync();
+  const dueF = monthField('Expected in', { value: p ? p.due : keep.due || '', blank: 'Not set' });
+  const sync = () => { dateF.el.hidden = paidF.read() !== 'yes'; dueF.el.hidden = paidF.read() === 'yes'; };
+  paidF.input.addEventListener('change', sync); sync();
   const st = statusLine(); if (keep.msg) st.set(keep.msg, true);
   const saveB = saveBtn('Save'), againB = h('button', { type: 'button', class: 'btn' }, 'Save and add another');
   const collect = () => {
     const label = labelF.read(), amt = amtF.read(), date = paidF.read() === 'yes' ? dateF.read() : '', due = paidF.read() === 'yes' ? '' : dueF.read();
     if (label == null || amt == null || date == null || due == null) return null;
     if (amt.cents <= 0) { setErr(amtF, 'Enter an amount above 0.'); return null; }
-    return { propertyId: prop, date, due, label, amount: amt.cents, source: srcF.read(), accountId: srcF.read() === 'loan' ? '' : accF.read(), kind: kindF.read(), paid: paidF.read() === 'yes' };
+    return { propertyId: prop, date, due, label, amount: amt.cents, source: srcF.read(), accountId: p && srcF.read() !== 'loan' ? p.accountId : '', kind: kindF.read(), paid: paidF.read() === 'yes' };
   };
   const del = h('button', { type: 'button', class: 'btn danger' }, 'Delete');
   del.addEventListener('click', async () => { closeSheet(); await removeRecord('payments', p.id, 'Payment deleted.').catch(() => {}); });
@@ -933,13 +881,13 @@ function openPaymentForm(o) {
     const rec = collect(); if (!rec) return;
     await guarded(st, [saveB, againB], async () => {
       await savePath('payments', p ? p.id : newId('y'), rec);
-      if (again) openPaymentForm({ propertyId: prop, keep: true, keepFrom: { kind: rec.kind, source: rec.source, accountId: rec.accountId, paid: rec.paid ? 'yes' : 'no', due: rec.due, msg: 'Saved. Add the next payment.' } });
+      if (again) openPaymentForm({ propertyId: prop, keep: true, keepFrom: { kind: rec.kind, source: rec.source, paid: rec.paid ? 'yes' : 'no', due: rec.due, msg: 'Saved. Add the next payment.' } });
       else closeSheet();
       return true;
     });
   };
   againB.addEventListener('click', () => doSave(true));
-  const form = formEl([labelF.el, kindF.el, amtF.el, srcF.el, accF.el, paidF.el, dateF.el, dueF.el, st.el, actions(p ? del : null, sp(), cancelBtn(), p ? null : againB, saveB)], () => doSave(false));
+  const form = formEl([labelF.el, kindF.el, amtF.el, srcF.el, paidF.el, dateF.el, dueF.el, st.el, actions(p ? del : null, sp(), cancelBtn(), p ? null : againB, saveB)], () => doSave(false));
   openSheet(p ? 'Edit payment' : 'Add payment', [form], { keep: !!o.keep });
 }
 function openSeriesForm(propId, field) {
@@ -967,7 +915,7 @@ function openSeriesForm(propId, field) {
   openSheet(values ? 'Market estimates' : 'Loan balances', [form]);
 }
 
-/* ---------- pay, bonuses, plan, growth rates ---------- */
+/* ---------- pay and bonuses ---------- */
 function openSalaryForm(id) {
   const s = id ? M.data.salary.find(x => x.id === id) : null;
   const fromF = monthField('From', { value: s ? s.from : '' }), titleF = textField('Role', { max: 60, value: s ? s.title : '', placeholder: 'Associate Vice President' });
@@ -994,44 +942,8 @@ function openBonusForm(id) {
   });
   openSheet(b ? 'Edit bonus' : 'Add bonus', [form]);
 }
-function openPlanForm(o) {
-  o = o || {};
-  const x = o.id ? M.data.plan.find(q => q.id === o.id) : null;
-  const accts = openAccountsIn('9999-12');
-  if (!accts.length) { openSheet('Add to your plan', [h('p', null, 'Add an account first. Each plan item moves money in or out of one account.'), actions(cancelBtn('Not now'))]); return; }
-  const labelF = textField('Name', { max: 60, value: x ? x.label : '', required: true, reqMsg: 'Name this item, for example CPF contribution.' });
-  const dirF = selectField('Direction', [['in', 'Coming in'], ['out', 'Going out']], x ? x.dir : o.dir || 'in');
-  const accF = selectField('Account', accts.map(a => [a.id, a.name]), x ? x.accountId : accts[0].id);
-  const amtF = amountField('Amount', { cents: x ? x.amount : null });
-  const everyF = selectField('How often', [['month', 'Every month'], ['year', 'Every year']], x ? x.every : 'month');
-  const startF = monthField('Starts', { value: x ? x.start : '' }), endF = monthField('Ends', { value: x ? x.end : '', blank: 'No end date' });
-  const st = statusLine(), saveB = saveBtn('Save'), del = h('button', { type: 'button', class: 'btn danger' }, 'Delete');
-  del.addEventListener('click', async () => { closeSheet(); await removeRecord('plan', x.id, 'Plan item deleted.').catch(() => {}); });
-  const form = formEl([labelF.el, dirF.el, accF.el, amtF.el, everyF.el, startF.el, endF.el, st.el, actions(x ? del : null, sp(), cancelBtn(), saveB)], async () => {
-    const label = labelF.read(), amt = amtF.read(), start = startF.read(), end = endF.read();
-    if (label == null || amt == null || start == null || end == null) return;
-    if (amt.cents <= 0) { setErr(amtF, 'Enter an amount above 0.'); return; }
-    if (end && end < start) { setErr(endF, 'The end cannot be before the start.'); return; }
-    await guarded(st, [saveB], async () => { await savePath('plan', o.id || newId('l'), { label, accountId: accF.read(), dir: dirF.read(), amount: amt.cents, every: everyF.read(), start, end }); closeSheet(); return true; });
-  });
-  openSheet(x ? 'Edit plan item' : 'Add to your plan', [form]);
-}
-function openRatesForm() {
-  const r = M.data.settings.rates;
-  const lowF = pctField('Low', { value: r.low, lo: -50, hi: 100 }), midF = pctField('Middle', { value: r.mid, lo: -50, hi: 100 }), highF = pctField('High', { value: r.high, lo: -50, hi: 100 });
-  const yrF = intField('Forecast length (years)', { value: M.data.settings.years, lo: 1, hi: 30 });
-  const st = statusLine(), saveB = saveBtn('Save');
-  const form = formEl([h('p', { class: 'sec-note' }, 'Yearly growth, before any new contributions.'), M.saved ? null : h('p', { class: 'sec-note' }, 'These are starting values, not advice. Change them to the rates you want to plan with.'),
-    h('div', { class: 'mo-three' }, lowF.el, midF.el, highF.el), yrF.el, st.el, actions(sp(), cancelBtn(), saveB)], async () => {
-    const low = lowF.read(), mid = midF.read(), high = highF.read(), years = yrF.read();
-    if (low == null || mid == null || high == null || years == null) return;
-    await guarded(st, [saveB], async () => { await savePath('settings', 'main', { rates: { low, mid, high }, years }); closeSheet(); return true; });
-  });
-  openSheet('Growth rates and forecast', [form]);
-}
-
 /* ---------- load figures from a file: {altitudeMoney: 1, data: {...}} as in docs/money-contract.md ---------- */
-const FILE_COLLS = ['accounts', 'months', 'properties', 'payments', 'salary', 'bonuses', 'plan'];
+const FILE_COLLS = ['accounts', 'months', 'properties', 'payments', 'salary', 'bonuses'];
 const BAD_FILE = 'That file does not hold Altitude figures, so nothing was changed.';
 const bare = r => { const d = Object.assign({}, r); delete d.id; return d; };
 const sameRec = (a, b) => { const s = v => v && typeof v === 'object' ? (Array.isArray(v) ? '[' + v.map(s) + ']' : '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + s(v[k])) + '}') : JSON.stringify(v); return s(a) === s(b); };
@@ -1044,7 +956,6 @@ function readFigures(text) {
   if (c.skipped.length) return { msg: plural(c.skipped.length, 'record in this file is', 'records in this file are') + ' not valid, so nothing was changed.' };
   const recs = [];
   FILE_COLLS.forEach(k => c.data[k].forEach(r => recs.push({ path: k + '/' + r.id, data: bare(r) })));
-  if (j.data.settings && typeof j.data.settings === 'object') recs.push({ path: 'settings/main', data: c.data.settings });
   return recs.length ? { data: c.data, recs } : { msg: BAD_FILE };
 }
 function openImport() {
@@ -1061,10 +972,10 @@ function openImport() {
   });
   function show(r) {
     const d = r.data, months = d.months.map(m => m.id).sort(), rows = calc().history(d, M.now).filter(x => x.recorded), last = rows[rows.length - 1];
-    const have = new Map(); FILE_COLLS.concat('settings').forEach(c => M.money.list(c).forEach(x => have.set(c + '/' + x.id, bare(x))));
+    const have = new Map(); FILE_COLLS.forEach(c => M.money.list(c).forEach(x => have.set(c + '/' + x.id, bare(x))));
     const todo = r.recs.filter(x => !have.has(x.path) || !sameRec(have.get(x.path), x.data)), replaced = todo.filter(x => have.has(x.path)).length;
     const facts = [['Accounts', d.accounts.length], ['Months', months.length ? months.length + ' (' + monthLabel(months[0]) + ' to ' + monthLabel(months[months.length - 1]) + ')' : 0], ['Properties', d.properties.length], ['Payments and costs', d.payments.length],
-      ['Pay records', d.salary.length], ['Bonuses', d.bonuses.length], ['Plan items', d.plan.length]].filter(x => x[1]);
+      ['Pay records', d.salary.length], ['Bonuses', d.bonuses.length]].filter(x => x[1]);
     if (last) facts.push(['Net worth in ' + monthLabel(last.month), usd(last.total)]);
     const load = btn('Load these figures', () => guarded(st, [load, choose], async () => {
       for (let i = 0; i < todo.length; i++) { st.set('Saving ' + (i + 1) + ' of ' + todo.length + '\u2026', true); await M.money.set(todo[i].path, todo[i].data); }
@@ -1109,7 +1020,7 @@ function openChangePass(o) {
 function openErase(o) {
   const step1 = () => openSheet('Erase all Wealth data', [
     h('p', null, 'Erase all Wealth data. This removes your figures from every device and cannot be undone.'),
-    h('p', { class: 'sec-note' }, 'This removes your accounts and monthly balances, your property, payments and loan details, your pay records and bonuses, your plan and growth rates, and the passphrase that protects them.'),
+    h('p', { class: 'sec-note' }, 'This removes your accounts and monthly balances, your property, payments and loan details, your pay records and bonuses, and the passphrase that protects them.'),
     h('p', { class: 'sec-note' }, 'Encrypted copies may remain in backup files you saved and in the history of your GitHub repository. They cannot be read without your passphrase.'),
     h('p', { class: 'sec-note' }, 'Your career and life moments and photos are not touched.'),
     actions(sp(), cancelBtn(), btn('Continue', step2, 'danger'))
@@ -1148,11 +1059,6 @@ function sharedPicture(kind, width) {
   const tot = list.map(r => r.recorded ? r.total : null), n = list.length;
   const shape = { months: list.map(r => r.month), net: calc().shape(tot), savings: onScale(tot, list.map(r => r.recorded ? r.liquid : null)),
     property: onScale(tot, list.map(r => r.recorded ? r.total - r.liquid : null)) };
-  const fc = M.showFc && M.fc && M.fc.months.length ? M.fc : null;   // the picture shows what the page shows
-  if (fc) {
-    const tail = k => calc().shape(tot.concat(fc[k].map(x => x.total))).slice(n);
-    shape.fcMonths = fc.months.slice(); shape.low = tail('low'); shape.mid = tail('mid'); shape.high = tail('high');
-  }
   return mc().shared({ kind: 'overview', width, shape });
 }
 /* The picture is drawn at the colours of the page, so the styles are copied into the drawing before it becomes an image. */

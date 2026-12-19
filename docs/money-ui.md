@@ -6,7 +6,7 @@ Figures here are made up. Calculations: `docs/money-contract.md`. House rules: `
 
 1. Every view answers one question, in this order: one headline figure, the change and what it is compared with, one chart, then details. Overview: "Where do I stand?" Property: "How much is paid, and what is next?" Salary: "How has my pay grown?"
 2. Colour means the same thing everywhere. Blue is the only data colour: the darkest is savings, cash and base pay; the middle one property, CPF and bonus; the lightest is set aside. Green and orange are only for rises and falls, always with an arrow and a word or sign.
-3. One scale per chart, never two axes. Values start at zero (or below it, if one is negative). A year is as wide in the forecast as in the history.
+3. One scale per chart, never two axes. Bars start at zero. A line is fitted to its figures so that movement shows; on Overview every point carries its total instead of an axis.
 4. Money that moved is not money lost. When a change includes a transfer into property, a note under the headline says so.
 5. Missing data is shown as missing: a gap in the chart and a short note, never a zero or a guess.
 6. Exact figures on demand: axis labels are short ($250k); tapping or pointing at a month shows full figures.
@@ -16,6 +16,8 @@ Figures here are made up. Calculations: `docs/money-contract.md`. House rules: `
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
+| `--m-total` | `#1E3A8A` | `#C7D7FB` | Overview chart: net worth including the home, arrows |
+| `--m-cash` | `#4C8DF6` | `#4C8DF6` | Overview chart: cash, investments and CPF; at 7% the space that is the home |
 | `--m-save` | `#1D4ED8` | `#2F62DB` | savings and investments, base pay, paid from cash |
 | `--m-prop`, `--m-save-2` | `#6690F0` | `#739AF2` | property, bonus, paid from CPF |
 | `--m-aside` | `#C9D8FB` | `#2B416F` | set aside, not yet paid |
@@ -27,23 +29,24 @@ The first two were checked together, in both modes, for colour blindness and for
 
 ## Structure
 
-The app bar holds the two areas, **Journey** and **Wealth**, then sync, Hide (Wealth only), Share and Settings. On a phone these are icons with labels for screen readers. The row under it holds the sections and the main action. Journey: **All**, **Career**, **Life**, with Add moment. Wealth: **Overview** (Update balances), **Property** (Add payment), **Salary** (Add raise), **Plan** (Add to plan).
+The app bar holds the two areas, **Journey** and **Wealth**, then sync, Hide (Wealth only), Share and Settings. On a phone these are icons with labels for screen readers. The row under it holds the sections and the main action. Journey: **All**, **Career**, **Life**, with Add moment. Wealth: **Overview** (Update balances), **Property** (Add payment), **Salary** (Add raise).
 
 - The app never opens on Wealth, whatever was open last and whatever the address says.
 - **Hide** removes Wealth from this device until it is switched on again in Settings ("Show Wealth"). While hidden, the two areas are not shown and nothing mentions Wealth apart from that setting.
 - Wealth never appears in the Journey views, pictures or text.
 
 ### Overview
-Headline: net worth of the last recorded month, with a chip such as "▲ $37,000 (+12.8%)" and "compared with Dec 2025". The reader chooses the month to compare with: Last month, This year (from the last month recorded before the year began, or the first record), Since start, or any recorded month. The chart marks that month with a hollow dot. Chart: net worth as an ink line over a light wash, savings and investments as a blue line. Markers for promotions and property dates open the moment. The forecast (a grey band from low to high with a dotted middle line) appears after "Show forecast". Range buttons appear once there are more than 24 months. Then: what it is made of, monthly history, and accounts with their change against the same month in plain grey, because money moved into the home leaves an account without being lost.
+Headline: net worth of the last recorded month, with a chip such as "▲ $37,000 (+12.8%)" and "compared with Dec 2025". The reader chooses the month to compare with: Last month, This year (from the last month recorded before the year began, or the first record), Since start, or any recorded month. The chart marks that month with a hollow dot.
+
+The chart has two lines. Navy is net worth including the home. Blue is the same without the home: cash, investments, CPF and money set aside. They are one line until the home is bought; the very light space between them is the home, with no entry in the key. An arrow from blue to navy marks the first payment ("Home bought", "Downpayment (15%)", "$120k") and later ones of at least a fifth of the largest. A payment has the name its owner gave it and its share of the price; several in one month read "Downpayment" at the purchase, "Home payments" later. When the value changes to a market estimate the chart says so. Every month shows both totals, and under it the change on the recorded month before, always of the navy line, so buying a home does not look like a loss. A change across missing months is grey. A phone shows six whole months, an iPad about twelve; earlier ones are reached by swiping inside the chart, and the latest comes first. A scroll bar under the chart always shows when there is more to see (an iPad hides its own). The months are never squeezed to fit. Moments are not marked here.
+
+Then: what it is made of (cash savings, investments, CPF, set aside, home: one row and one bar each, in a single blue, so there are no shades to match), monthly history, and accounts with their change against the same month in plain grey, because money paid for the home leaves an account without being lost.
 
 ### Property
 Headline: percentage of the price paid, and "$200,000 of $1,000,000". One segmented bar with amounts and shares: cash, CPF, set aside, bank loan, still to pay. Then the payments, each marked Paid, Next or Later; unknown dates read "Date to be confirmed". Costs are listed apart: "Already spent. Not counted in net worth."
 
 ### Salary
 Headline: total pay of the chosen year (the latest at first) and its change from the year before. Two tiles give the same for base pay and bonus. One bar for each year (base, bonus on top) with the change in total pay above it; a tap or the arrow keys choose a year. Changes are given only between two full years. Then monthly base pay, one row for each raise, newest first; a tap opens it. Then the bonuses.
-
-### Plan
-Two lists, **Coming in** and **Going out**, each item with its account, amount, how often, start and end. Below: the three growth rates and the length of the forecast. A warning panel comes first when cash or CPF would run short, or when items are missing.
 
 ## Wording
 
@@ -71,8 +74,6 @@ Sentence case. Short, calm and exact. "You" and "your". No exclamation marks, no
 | Account, closing | Close account. Its history is kept, and you can reopen it at any time. |
 | Set aside group | Set aside for property |
 | Set aside help | Reserved for a payment that has not been made. Counted in your net worth, not in savings. |
-| Forecast note | An estimate based on your plan and growth rates. Actual results will differ. |
-| Growth rates | Yearly growth, before any new contributions. |
 | Share, heading | Share without amounts |
 | Share, text | The picture shows the trend and percentages only. Dollar amounts are never included. |
 | Share, caution | Someone who knows one of your figures could work out the others. |

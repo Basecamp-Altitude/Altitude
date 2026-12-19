@@ -1298,15 +1298,8 @@ function readSnapshot(){
 }
 const objs = a => (Array.isArray(a) ? a : []).filter(x => x && typeof x === 'object' && typeof x.id === 'string' && x.id);
 /* What money.js may use of the page. Nothing here holds a figure. */
-function openMomentFromMoney(id){
-  const e = state.events.find(x => x.id === id); if (!e) return;
-  state.money = false; state.view = e.track; state.filter = null; state.pendingSel = id;
-  try { localStorage.setItem('journeyView', e.track); } catch (err) {}
-  try { history.replaceState(null, '', '#' + e.track); } catch (err) {}
-  renderAll(); select(id, {reveal:true});
-}
 async function init(){
-  if (window.AltitudeMoneyUI) window.AltitudeMoneyUI.init({state, h, icon, $, syncInert, saveFile, ymd, fmtDate, MONTHS, moments:() => state.events, openMoment:openMomentFromMoney, undoOffer, refreshTabs:() => { renderTabs(); renderAll(); }, leave:() => { state.money = false; renderAll(); } });
+  if (window.AltitudeMoneyUI) window.AltitudeMoneyUI.init({state, h, icon, $, syncInert, saveFile, ymd, fmtDate, MONTHS, undoOffer, refreshTabs:() => { renderTabs(); renderAll(); }, leave:() => { state.money = false; renderAll(); } });
   state.view = startView(); buildMonths(); bind(); renderAll();
   const snap = readSnapshot();
   if (snap !== undefined) {   // a read-only copy: never opens the store

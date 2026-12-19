@@ -6,18 +6,18 @@ Amounts are whole **cents** (integers, at most 1e13 either way). Months are `YYY
 
 ## Records (after decryption)
 
-`data = {accounts, months, properties, payments, salary, bonuses, plan, settings}`. Each is an array of objects with an `id`, except `settings` (one object).
+`data = {accounts, months, properties, payments, salary, bonuses}`. Each is an array of objects with an `id`.
+
+Older data may also hold `plan` and `settings` records, and the fields `grows`, `payFrom` and (on payments) `accountId`. They belonged to the forecast, which was removed in December 2026. The app keeps and syncs them but does not use them.
 
 | Collection | Fields |
 |---|---|
-| `accounts` | `name`, `group`: `cash` / `investments` / `cpf` / `reserved`, `grows` (bool: growth rates apply), `order`, `closedFrom` (month or `''`: from that month the account is out of the form and counts as 0) |
+| `accounts` | `name`, `group`: `cash` / `investments` / `cpf` / `reserved`, `order`, `closedFrom` (month or `''`: from that month the account is out of the form and counts as 0) |
 | `months` | id is the month. `balances`: `{accountId: cents}`, `asOf` (the day the balances were taken, or `''` for the last day of the month), `note` |
-| `properties` | `name`, `price`, `bookedOn` (day), `keysOn` (day or `''`), `keysExpected` (month or `''`), `values`: `[{month, value}]` market estimates, `loan`: `{ratePct, termMonths}` or `null`, `loanBalances`: `[{month, balance}]` actual balances typed by the owner, `payFrom` (accountId for repayments) |
-| `payments` | `propertyId`, `date` (day, or `''` if unknown), `due` (expected month, or `''`), `label`, `amount`, `source`: `cash` / `cpf` / `loan`, `accountId` (or `''`), `kind`: `price` / `cost`, `paid` (bool) |
+| `properties` | `name`, `price`, `bookedOn` (day), `keysOn` (day or `''`), `keysExpected` (month or `''`), `values`: `[{month, value}]` market estimates, `loan`: `{ratePct, termMonths}` or `null`, `loanBalances`: `[{month, balance}]` actual balances typed by the owner |
+| `payments` | `propertyId`, `date` (day, or `''` if unknown), `due` (expected month, or `''`), `label`, `amount`, `source`: `cash` / `cpf` / `loan`, `kind`: `price` / `cost`, `paid` (bool) |
 | `salary` | `from` (month), `title`, `monthly`, `note` |
 | `bonuses` | `paidOn` (month), `amount`, `kind`: `cash` / `shares`, `note` |
-| `plan` | `label`, `accountId`, `dir`: `in` / `out`, `amount`, `every`: `month` / `year`, `start`, `end` (month or `''`) |
-| `settings` | `rates`: `{low, mid, high}` yearly % (may be negative), `years` (forecast length, 1 to 30) |
 
 ## Rules
 
@@ -35,28 +35,16 @@ Amounts are whole **cents** (integers, at most 1e13 either way). Months are `YYY
 
 Base pay actually earned: for every month from the first salary record to the current month, the rate in force that month. Plus bonuses by the month paid, cash and shares apart. The current year runs up to and including the current month and is marked `partial` until December. The first year is `partial` if the first record starts after January. Yearly changes compare full years only.
 
-## Forecast
-
-Starts from the last recorded month and goes month by month for `settings.years`, three times (low, mid, high):
-
-1. accounts with `grows` grow by `(1 + r/100)^(1/12) - 1`;
-2. plan items are added or taken out (`year` items in the month of `start`); closed accounts are skipped;
-3. unpaid property payments fall in their `due` month: `cash` / `cpf` ones come out of `accountId`, `loan` ones raise the loan balance;
-4. the loan repayment comes out of `payFrom`.
-
-The property is valued at price paid in. Once history uses a market estimate (after the keys), that estimate is held as it is, so the forecast starts where history ends; estimates are never projected. A payment whose `due` month is before the current month is reported as `overdue` and falls in the first forecast month. An account may go below zero: it is not clamped, and the first month it happens is reported in `shortfalls`. Unpaid payments without a `due` month, and any payment without an account, are left out and reported in `issues`, so the page can say that the forecast is incomplete.
-
 ## money-calc.js
 
 Pure functions, no DOM, no storage, no clock (the current month is passed in). Works in the browser (`window.AltitudeCalc`) and in Node (`module.exports`), like `store.js`.
 
 ```js
 clean(raw)                    // -> {data, skipped:[{coll, id, why}]}: checked copies only
-history(data, now)            // -> [{month, recorded, liquid, reserved, property, total, groups:{cash, investments, cpf}, byAccount, note}] oldest first, gaps included with recorded:false and null figures
+history(data, now)            // -> [{month, recorded, liquid, reserved, property, total, homePaid, homeValued, homeFor:{count, label, pct}|null, groups:{cash, investments, cpf}, byAccount, note}] oldest first, gaps included with recorded:false and null figures
 change(data, monthA, monthB)  // -> {total, parts:[{key:'liquid'|'reserved'|'property', amount}], costs, other}: parts add up to total; costs = property costs paid in between
 earnings(data, now)           // -> {years:[{year, base, bonusCash, bonusShares, total, partial, changePct|null, baseChangePct|null, bonusChangePct|null}], steps:[{from, to, monthly, title, changePct|null}]}
 property(data, id, now)       // -> {price, paidCash, paidCpf, paidLoan, toPay, pctPaid, costs, loanBalance, worth, schedule:[payments in date or due order, unknown last]}
-forecast(data, now)           // -> {start, months:[...], low, mid, high: [{liquid, reserved, property, total, byAccount, repayment, interest}], shortfalls:[{case, accountId, month, amount}], issues:[...]}
 shape(series)                 // -> the series as index numbers (first non-zero recorded value = 100), one decimal, nulls kept: the only form in which money may leave the app
 ```
 

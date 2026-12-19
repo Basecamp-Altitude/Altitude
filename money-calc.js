@@ -2,7 +2,7 @@
  *
  * Pure functions: no DOM, no storage, no clock (the current month is always passed in), and the input is
  * never changed. Amounts are whole cents. Rounding is half away from zero, done in one place (roundCents).
- * A forecast keeps fractions of a cent inside and rounds only what it returns, so errors do not add up.
+ * The loan keeps fractions of a cent inside and rounds only what it returns, so errors do not add up.
  *
  * Classic script: in a browser it defines window.AltitudeCalc; under Node it is module.exports.
  * No dependencies.
@@ -12,7 +12,6 @@
  *  - A repayment in month t is worked out on the balance at the end of t-1; loan payments dated in t are
  *    added afterwards. The first loan payment's month has no repayment (the term starts the month after).
  *  - change(): other = total + costs (everything except the property costs); costs is a positive number.
- *  - forecast shortfalls[].amount is the size of the shortfall, a positive number.
  *  - A recorded month with an asOf day sees only payments (and keys) dated on or before that day.
  *  - shape(): see the comment above shape().
  */
@@ -34,10 +33,7 @@
   var GROUPS = ['cash', 'investments', 'cpf', 'reserved'];
   var SOURCES = ['cash', 'cpf', 'loan'];
   var KINDS = ['price', 'cost'];
-  var COLLS = ['accounts', 'months', 'properties', 'payments', 'salary', 'bonuses', 'plan'];
-  var CASES = ['low', 'mid', 'high'];
-  var DEFAULT_RATES = { low: 0, mid: 4, high: 8 };
-  var DEFAULT_YEARS = 10;
+  var COLLS = ['accounts', 'months', 'properties', 'payments', 'salary', 'bonuses'];   // older data may also hold `plan` and `settings`: left alone, not read
   var BAD = { bad: true };       // marks an invalid optional field
 
   /* ---------- small helpers ---------- */
@@ -164,30 +160,10 @@
     return { rec: { id: id, paidOn: paidOn, amount: norm0(amount), kind: kind, note: str(field(o, 'note'), NOTE_CAP) } };
   }
 
-  function cleanPlan(o) {
-    var id = idOf(field(o, 'id')); if (!id) return fail('bad id');
-    var accountId = idOf(field(o, 'accountId')), dir = field(o, 'dir'), every = field(o, 'every'), amount = field(o, 'amount'), start = field(o, 'start');
-    if (!accountId) return fail('bad accountId'); if (dir !== 'in' && dir !== 'out') return fail('bad dir');
-    if (every !== 'month' && every !== 'year') return fail('bad every');
-    if (!amountOk(amount)) return fail('bad amount'); if (!isMonth(start)) return fail('bad start');
-    var end = optMonth(field(o, 'end')); if (end === BAD) return fail('bad end');
-    return { rec: { id: id, label: str(field(o, 'label'), NAME_CAP), accountId: accountId, dir: dir, amount: norm0(amount), every: every, start: start, end: end } };
-  }
-
-  function cleanSettings(o) {
-    var rates = {}, src = field(o, 'rates');
-    CASES.forEach(function (c) {
-      var v = field(src, c);
-      rates[c] = typeof v === 'number' && isFinite(v) && v > -100 && v <= 1000 ? norm0(v) : DEFAULT_RATES[c];
-    });
-    var years = field(o, 'years');
-    return { rates: rates, years: Number.isInteger(years) && years >= 1 && years <= 30 ? years : DEFAULT_YEARS };
-  }
-
-  var CLEANERS = { accounts: cleanAccount, months: cleanMonth, properties: cleanProperty, payments: cleanPayment, salary: cleanSalary, bonuses: cleanBonus, plan: cleanPlan };
+  var CLEANERS = { accounts: cleanAccount, months: cleanMonth, properties: cleanProperty, payments: cleanPayment, salary: cleanSalary, bonuses: cleanBonus };
 
   function emptyData() {
-    return { accounts: [], months: [], properties: [], payments: [], salary: [], bonuses: [], plan: [], settings: cleanSettings(null) };
+    return { accounts: [], months: [], properties: [], payments: [], salary: [], bonuses: [] };
   }
 
   // Checked copies only. Never throws. Running it on its own output gives the same data.
@@ -214,7 +190,6 @@
         if (arr.length > n) skip(coll, '', 'too many records, the rest ignored');
         out.data[coll] = Array.from(map.values());
       });
-      out.data.settings = cleanSettings(field(raw, 'settings'));
     } catch (e) { /* return what was cleaned so far */ }
     return out;
   }
@@ -233,7 +208,7 @@
       st.B = B - principal;
       res.interest = interest; res.principal = principal; res.repayment = interest + principal;
     }
-    if (st.s === null && draws > 0) st.s = t;      // the first loan payment may lie in the forecast
+    if (st.s === null && draws > 0) st.s = t;
     st.B += draws;
     if (typed !== null && typed !== undefined) st.B = Math.max(0, typed);
     return res;
@@ -243,8 +218,7 @@
 
   // Month-by-month state of one property up to endIdx. at(i) gives the state at the end of month i, except in a
   // month listed in `cutoffs` (month index -> day), where it gives the state on that day: later payments and
-  // keys are left out (the next month picks them up). `sim` is the loan state after endIdx (on the cutoff day
-  // if endIdx has one).
+  // keys are left out (the next month picks them up).
   function propTimeline(prop, pays, endIdx, cutoffs) {
     var ZERO = { paidPrice: 0, paidCash: 0, paidCpf: 0, paidLoan: 0, costs: 0, loanBal: 0, interest: 0, repayment: 0, principal: 0, worth: 0, value: 0, valued: false };
     var byMonth = new Map(), typed = new Map(), base = Infinity, firstDraw = null, firstTyped = null, i, p;
@@ -264,7 +238,7 @@
     if (keysIdx !== null) see(keysIdx);
 
     var sim = { loan: prop.loan, s: firstDraw === null ? firstTyped : firstTyped === null ? firstDraw : Math.min(firstDraw, firstTyped), B: 0 };
-    var rows = [], cum = { paidPrice: 0, paidCash: 0, paidCpf: 0, paidLoan: 0, costs: 0 }, vp = 0, finalSim = null;
+    var rows = [], cum = { paidPrice: 0, paidCash: 0, paidCpf: 0, paidLoan: 0, costs: 0 }, vp = 0;
 
     function add(c, p) {
       if (p.kind === 'price') {
@@ -289,7 +263,6 @@
           var stepP = loanStep(simP, i, drawsP, typedNow);
           var keysP = keysIdx !== null && (i > keysIdx || (i === keysIdx && prop.keysOn <= cut));
           partial = mkRow(cumP, simP, stepP, keysP, estimate);
-          if (i === endIdx) finalSim = simP;
         }
         for (j = 0; j < list.length; j++) { add(cum, list[j]); if (list[j].source === 'loan') draws += list[j].amount; }
         var step = loanStep(sim, i, draws, typedNow);
@@ -297,7 +270,6 @@
       }
     }
     return {
-      base: base, sim: finalSim || sim,
       at: function (idx) {
         if (rows.length === 0 || idx < base) return ZERO;
         return rows[Math.min(idx, base + rows.length - 1) - base];
@@ -330,9 +302,21 @@
       if (last === null || k > last) last = k;
     });
     var rows = [];
-    if (first === null) return { rows: rows, first: null, last: null };
+    if (first === null) return { rows: rows, cutoffs: cutoffs };
     var payBy = groupByProperty(d.payments);
     var lines = d.properties.map(function (pr) { return propTimeline(pr, payBy.get(pr.id) || [], last, cutoffs); });
+    /* what the owner paid towards a home, and what it was for: counted in the first recorded month that includes it */
+    var prices = new Map(), dues = [];
+    d.properties.forEach(function (pr) { prices.set(pr.id, pr.price); });
+    d.payments.forEach(function (p) { if (p.paid && p.date && p.kind === 'price' && p.source !== 'loan' && prices.has(p.propertyId)) dues.push(p); });
+    function paidSince(i, cut) {
+      var now = dues.filter(function (p) { var k = payIdx(p); return k < i || (k === i && (!cut || p.date <= cut)); });
+      if (!now.length) return null;
+      dues = dues.filter(function (p) { return now.indexOf(p) < 0; });
+      var sum = 0, price = 0, ids = new Set(), big = now[0];
+      now.forEach(function (p) { sum += p.amount; if (p.amount > big.amount) big = p; if (!ids.has(p.propertyId)) { ids.add(p.propertyId); price += prices.get(p.propertyId); } });
+      return { count: now.length, label: big.label, pct: price > 0 ? round1(sum / price * 100) : null };
+    }
     for (var i = first; i <= last; i++) {
       var m = recorded.get(i), month = idxM(i);
       if (!m) {
@@ -347,12 +331,12 @@
         if (a.group === 'reserved') reserved += v; else groups[a.group] += v;
       });
       Object.keys(m.balances).forEach(function (k) { if (!accts.has(k)) issues.push({ type: 'missingAccount', accountId: k }); });
-      var property = 0;
-      for (var j = 0; j < lines.length; j++) property += lines[j].at(i).worth;
+      var property = 0, homePaid = 0, homeValued = false;
+      for (var j = 0; j < lines.length; j++) { var at = lines[j].at(i); property += at.worth; homePaid += at.paidCash + at.paidCpf; homeValued = homeValued || at.valued; }
       var liquid = groups.cash + groups.investments + groups.cpf;
-      rows.push({ month: month, recorded: true, liquid: liquid, reserved: reserved, property: property, total: liquid + reserved + property, groups: groups, byAccount: by, note: m.note, issues: issues });
+      rows.push({ month: month, recorded: true, liquid: liquid, reserved: reserved, property: property, total: liquid + reserved + property, homePaid: homePaid, homeValued: homeValued, homeFor: paidSince(i, cutoffs.get(i)), groups: groups, byAccount: by, note: m.note, issues: issues });
     }
-    return { rows: rows, first: first, last: last, cutoffs: cutoffs };
+    return { rows: rows, cutoffs: cutoffs };
   }
 
   function history(data, now) { return buildHistory(clean(data).data, now).rows; }
@@ -456,108 +440,6 @@
     };
   }
 
-  /* ---------- forecast ---------- */
-  // Payments marked paid but dated after the last recorded month's asOf day are not in its balances. They are
-  // taken out of their account in the first forecast month (a payment with no account is reported in issues).
-  // Paid payments dated in a later month fall in that month.
-  function forecast(data, now) {
-    var d = clean(data).data;
-    var out = { start: null, months: [], low: [], mid: [], high: [], shortfalls: [], issues: [] };
-    var seen = new Set();
-    function issue(type, key, id) { var tag = type + '|' + id; if (seen.has(tag)) return; seen.add(tag); var e = { type: type }; e[key] = id; out.issues.push(e); }
-
-    var H = buildHistory(d, now), lastRow = null;
-    for (var r = H.rows.length - 1; r >= 0; r--) if (H.rows[r].recorded) { lastRow = H.rows[r]; break; }
-    if (!lastRow) { out.issues.push({ type: 'noData' }); return out; }
-    var startIdx = mIdx(lastRow.month), N = d.settings.years * 12, startCut = H.cutoffs.get(startIdx) || '';
-    out.start = lastRow.month;
-    for (var k = 1; k <= N; k++) out.months.push(idxM(startIdx + k));
-
-    var accts = accountInfo(d), payBy = groupByProperty(d.payments);
-    function closedAt(id, t) { var a = accts.get(id); return !a || (a.closedIdx !== null && t >= a.closedIdx); }
-
-    // Property states at the start (as of the last recorded day), and the payments that fall inside the forecast.
-    var cuts = startCut ? new Map([[startIdx, startCut]]) : null;
-    var props = d.properties.map(function (pr) {
-      var tl = propTimeline(pr, payBy.get(pr.id) || [], startIdx, cuts);
-      var s0 = tl.at(startIdx);
-      // Once there is a market estimate after the keys it is held as it is, so the forecast starts where history ends.
-      return { prop: pr, paidPrice: s0.valued ? s0.value : s0.paidPrice, valued: s0.valued, sim: tl.sim };
-    });
-    var propState = new Map(props.map(function (ps) { return [ps.prop.id, ps]; }));
-    var events = new Map(); // month index -> [{p}]
-    d.payments.forEach(function (p) {
-      if (!propState.has(p.propertyId)) { issue('missingProperty', 'paymentId', p.id); return; }
-      var t;
-      if (p.paid) {
-        var pi = payIdx(p);
-        if (pi === null) { issue('paidWithoutDate', 'paymentId', p.id); return; }
-        if (pi < startIdx || (pi === startIdx && (!startCut || p.date <= startCut))) return; // already in the recorded balances
-        t = pi === startIdx ? startIdx + 1 : pi;
-      } else {
-        if (!p.due) { issue('noDueMonth', 'paymentId', p.id); return; }
-        t = mIdx(p.due);
-        if (isMonth(now) && t < mIdx(now)) issue('overdue', 'paymentId', p.id);
-        if (t <= startIdx) t = startIdx + 1;
-      }
-      if (p.source !== 'loan' && !accts.has(p.accountId)) { issue('noAccount', 'paymentId', p.id); return; }
-      if (t > startIdx + N) return;
-      if (!events.has(t)) events.set(t, []);
-      events.get(t).push(p);
-    });
-    d.plan.forEach(function (it) { if (!accts.has(it.accountId)) issue('missingAccount', 'planId', it.id); });
-
-    CASES.forEach(function (c) {
-      var g = Math.pow(1 + d.settings.rates[c] / 100, 1 / 12), bal = new Map(), flagged = new Set();
-      d.accounts.forEach(function (a) { bal.set(a.id, lastRow.byAccount[a.id] || 0); });
-      var sims = props.map(function (ps) { return { ps: ps, sim: Object.assign({}, ps.sim), paid: ps.paidPrice }; });
-      var simOf = new Map(sims.map(function (s) { return [s.ps.prop.id, s]; }));
-      for (var i = 1; i <= N; i++) {
-        var t = startIdx + i;
-        d.accounts.forEach(function (a) {
-          if (closedAt(a.id, t)) bal.set(a.id, 0); else if (a.grows) bal.set(a.id, bal.get(a.id) * g);
-        });
-        d.plan.forEach(function (it) {
-          var si = mIdx(it.start);
-          if (!accts.has(it.accountId) || t < si || (it.end && t > mIdx(it.end))) return;
-          if (it.every === 'year' && (t - si) % 12 !== 0) return;
-          if (closedAt(it.accountId, t)) { issue('planOnClosedAccount', 'planId', it.id); return; }
-          bal.set(it.accountId, bal.get(it.accountId) + (it.dir === 'in' ? it.amount : -it.amount));
-        });
-        var draws = new Map();
-        (events.get(t) || []).forEach(function (p) {
-          var s = simOf.get(p.propertyId);
-          if (p.source !== 'loan') {
-            if (closedAt(p.accountId, t)) { issue('paymentOnClosedAccount', 'paymentId', p.id); return; }
-            bal.set(p.accountId, bal.get(p.accountId) - p.amount);
-          } else draws.set(p.propertyId, (draws.get(p.propertyId) || 0) + p.amount);
-          if (p.kind === 'price' && !s.ps.valued) s.paid += p.amount;
-        });
-        var repayment = 0, interest = 0, property = 0;
-        sims.forEach(function (s) {
-          var step = loanStep(s.sim, t, draws.get(s.ps.prop.id) || 0, null);
-          if (step.repayment > 0) {
-            var from = s.ps.prop.payFrom;
-            if (from && !closedAt(from, t)) bal.set(from, bal.get(from) - step.repayment);
-            else issue('noRepaymentAccount', 'propertyId', s.ps.prop.id);
-          }
-          repayment += step.repayment; interest += step.interest;
-          property += roundCents(s.paid - s.sim.B);
-        });
-        var liquid = 0, reserved = 0, by = {};
-        d.accounts.forEach(function (a) {
-          var v = roundCents(bal.get(a.id));
-          setOwn(by, a.id, v);
-          if (a.group === 'reserved') reserved += v; else liquid += v;
-          if (v < 0 && !flagged.has(a.id)) { flagged.add(a.id); out.shortfalls.push({ case: c, accountId: a.id, month: idxM(t), amount: -v }); }
-        });
-        out[c].push({ liquid: liquid, reserved: reserved, property: property, total: liquid + reserved + property, byAccount: by,
-          repayment: roundCents(repayment), interest: roundCents(interest) });
-      }
-    });
-    return out;
-  }
-
   /* ---------- shape ---------- */
   // The series as index numbers, so the picture can be shared without any amount. The first non-zero value is
   // 100. For a negative first value the index is 100 + change / |first| * 100, so a rise still shows as a rise.
@@ -573,5 +455,5 @@
     });
   }
 
-  return { clean: clean, history: history, change: change, earnings: earnings, property: property, forecast: forecast, shape: shape };
+  return { clean: clean, history: history, change: change, earnings: earnings, property: property, shape: shape };
 });

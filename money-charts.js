@@ -1,8 +1,8 @@
 /* Altitude money charts. Drawing only: the numbers come from money-calc.js (docs/money-contract.md), the design is in
  * docs/money-ui.md. Every function is pure: data in, SVG or HTML text out. Nothing here reads the page, storage or a clock.
  *
- *   overview({history, forecast, markers, width, range, now, compare})  -> {svg, W, H, months, markers}   compare: a month to mark
- *   mix({liquid, property, reserved})                            -> html
+ *   overview({history, width, compare}) -> {svg, legend, W, H, months, gap, notes}   W may be more than width: the page scrolls it
+ *   mix({groups:{cash, investments, cpf}, reserved, property})                            -> html
  *   propertyBar({paidCash, paidCpf, setAside, loan, price})     -> html
  *   salary({earnings, width, selected})                          -> {svg, W, H, years}   each bar is a button with data-year
  *   shared({kind, ...index series, width})                       -> {svg}   index numbers and percentages only
@@ -147,191 +147,169 @@
       var i = monthIdx(r.month);
       if (!fin(i)) return;
       var ok = !!r.recorded && fin(r.total) && fin(r.liquid);
-      map[i] = { i: i, ok: ok, liquid: ok ? r.liquid : null, top: ok ? r.total : null };
+      var home = ok && fin(r.property) ? r.property : 0;
+      map[i] = { i: i, ok: ok, top: ok ? r.total : null, home: home, cash: ok ? r.total - home : null, paid: ok && fin(r.homePaid) ? r.homePaid : 0, valued: ok && !!r.homeValued, pay: ok && r.homeFor && typeof r.homeFor === 'object' ? r.homeFor : {} };
     });
     return Object.keys(map).map(Number).sort(function (a, b) { return a - b; }).map(function (k) { return map[k]; });
   }
-  function fval(x) { if (x == null) return NaN; if (typeof x === 'number') return x; if (typeof x === 'object') return x.total; return NaN; }
-  function normForecast(f, lastRec) {
-    if (!f || typeof f !== 'object' || !Array.isArray(f.months) || !Array.isArray(f.low) || !Array.isArray(f.mid) || !Array.isArray(f.high)) return null;
-    var pts = [], prev = lastRec;
-    for (var k = 0; k < f.months.length; k++) {
-      var i = monthIdx(f.months[k]);
-      if (!fin(i)) break;
-      if (i <= prev) continue;
-      var a = fval(f.low[k]), b = fval(f.mid[k]), c = fval(f.high[k]);
-      if (!fin(a) || !fin(b) || !fin(c)) break;
-      pts.push({ i: i, low: Math.min(a, b, c), mid: b, high: Math.max(a, b, c) });
-      prev = i;
-    }
-    return pts.length ? pts : null;
-  }
-  function normMarkers(list) {
-    var out = [];
-    if (!Array.isArray(list)) return out;
-    list.forEach(function (m) {
-      if (!m || typeof m !== 'object') return;
-      var i = monthIdx(m.month);
-      if (!fin(i)) return;
-      var icon = /^[a-z0-9-]{1,24}$/.test(String(m.icon)) ? String(m.icon) : 'star';
-      out.push({ id: String(m.id == null ? '' : m.id).slice(0, 80), i: i, icon: icon, label: clip(m.label, 60), kind: m.kind === 'property' ? 'property' : 'career' });
-    });
-    return out;
+
+  /* Totals beside the points: whole thousands from $100k, two decimals from $1M, so that neighbouring months differ. */
+  function total(c) {
+    var d = Math.abs(c) / 100;
+    if (d >= 999500 && d < 999500000) return (c < 0 ? MINUS : '') + '$' + (d / 1e6).toFixed(2) + 'M';
+    if (d >= 99950 && d < 999500) return (c < 0 ? MINUS : '') + '$' + Math.round(d / 1000) + 'k';
+    return money(c, { short: true });
   }
 
-  var EMPTY_OVERVIEW = function (W) { return { svg: '', W: W, H: 0, months: [], markers: [] }; };
+  var EMPTY_OVERVIEW = function (W) { return { svg: '', legend: '', W: W, H: 0, months: [], gap: false, notes: [] }; };
 
+  /* Net worth with the home (navy) over the same without it (blue). The shaded space between them is the home.
+   * Every month has a column with its total and its change: wider than `width` when there are many, and the page scrolls it. */
   function overview(o) {
     o = o || {};
     var W = clampW(o.width), narrow = W < 520;
-    var rows = normHistory(o.history);
-    var rec = rows.filter(function (r) { return r.ok; });
+    var rec = normHistory(o.history).filter(function (r) { return r.ok; });
     if (!rec.length) return EMPTY_OVERVIEW(W);
-    var nowI = monthIdx(o.now), lastRec = rec[rec.length - 1].i;
-    var hEnd = Math.max(rows[rows.length - 1].i, fin(nowI) ? nowI : -Infinity);
-    var range = o.range === '1y' || o.range === '5y' ? o.range : 'all';
-    var h0 = range === '1y' ? Math.max(rows[0].i, hEnd - 11) : range === '5y' ? Math.max(rows[0].i, hEnd - 59) : rows[0].i;
-    h0 = Math.min(h0, lastRec);
-    var fc = normForecast(o.forecast, lastRec);
-    var lastRow = rec[rec.length - 1];
-    var fcEnd = fc ? fc[fc.length - 1].i : hEnd;
+    var h0 = rec[0].i, hEnd = rec[rec.length - 1].i, n = hEnd - h0 + 1, last = rec[rec.length - 1];
+    var colW = Math.max(W / n, W / Math.max(1, Math.min(narrow ? 6 : 99, Math.floor(W / (narrow ? 54 : 58)))));
+    W = Math.round(colW * n);
+    function xOf(i) { return (i - h0 + 0.5) * colW; }
 
-    var vis = rows.filter(function (r) { return r.i >= h0 && r.i <= hEnd; });
+    /* y scale: fitted to the figures, not started at zero, so that movement can be seen; every total is written out */
+    var lo = Infinity, hi = -Infinity;
+    rec.forEach(function (r) { lo = Math.min(lo, r.top, r.cash); hi = Math.max(hi, r.top, r.cash); });
+    var least = Math.max(Math.abs(hi), Math.abs(lo)) * 0.06 || 100000;   // almost no movement is drawn as almost no movement
+    if (hi - lo < least) { var mid = (hi + lo) / 2; lo = mid - least / 2; hi = mid + least / 2; }
+    var plotTop = 28, plotH = narrow ? 170 : 210, plotBottom = plotTop + plotH;
+    function yOf(v) { return plotTop + (hi - v) / (hi - lo) * plotH; }
 
-    /* y scale */
-    var lo = 0, hi = 0;
-    vis.forEach(function (r) { if (!r.ok) return; lo = Math.min(lo, r.top, r.liquid); hi = Math.max(hi, r.top, r.liquid); });
-    if (fc) fc.forEach(function (p) { lo = Math.min(lo, p.low); hi = Math.max(hi, p.high); });
-    if (hi === lo) hi = lo + 100000;
-    var ticks = niceTicks(lo, hi, 4), dmin = ticks[0], dmax = ticks[ticks.length - 1];
-    var tickLabels = ticks.map(function (t) { return money(t, { short: true }); });
-    var maxLab = 0;
-    tickLabels.forEach(function (t) { maxLab = Math.max(maxLab, t.length); });
-    var left = Math.max(40, Math.ceil(maxLab * 7.2) + 14), right = 14, plotW = W - left - right;
+    var hasHome = rec.some(function (r) { return r.top !== r.cash; }), body = '', fills = '', lines = '', dots = '', texts = '', boxes = [], pts = [];
+    rec.forEach(function (r) { pts.push({ i: r.i, x: xOf(r.i), yt: yOf(r.top), yc: yOf(r.cash), r: r, home: r.top !== r.cash }); });
+    if (lo < 0 && hi > 0) body += '<line class="mc-gl mc-zero" x1="0" y1="' + N(yOf(0)) + '" x2="' + N(W) + '" y2="' + N(yOf(0)) + '"/><text class="mc-ax" x="2" y="' + N(yOf(0) - 4) + '">$0</text>';
 
-    /* markers: lanes on the strip */
-    var domEnd = Math.max(hEnd, fcEnd), mk = normMarkers(o.markers).filter(function (m) { return m.i >= h0 && m.i <= domEnd; });
-
-    /* x scale: one scale for history and forecast, so a year is as wide after today as before it */
-    function xOf(i) { return domEnd === h0 ? left + plotW / 2 : left + (clamp(i, h0, domEnd) - h0) / (domEnd - h0) * plotW; }
-    mk.forEach(function (m) { m.x = xOf(m.i); });
-    mk.sort(function (a, b) { return a.x - b.x || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); });
-    var laneEnd = [-Infinity, -Infinity, -Infinity];
-    mk.forEach(function (m) {
-      var l = 0;
-      while (l < 2 && m.x - 13 < laneEnd[l]) l++;
-      m.lane = l;
-      laneEnd[l] = m.x + 13;
-    });
-    var lanes = mk.length ? Math.max.apply(null, mk.map(function (m) { return m.lane; })) + 1 : 0;
-    var lane0 = mk.filter(function (m) { return m.lane === 0; });
-    lane0.forEach(function (m, q) {
-      var next = lane0[q + 1], room = (next ? next.x - 13 - 6 : W - 4) - (m.x + 11 + 5);
-      var w = tw(m.label, 13);
-      m.showLabel = !!m.label && w <= room;
-      if (m.showLabel) { m.lx0 = m.x + 16; m.lx1 = m.lx0 + w; }
-    });
-
-    var stripH = lanes ? lanes * 26 + 6 : 0;
-    var plotTop = stripH + 10, plotH = narrow ? 220 : 280, plotBottom = plotTop + plotH;
-    function yOf(v) { return plotTop + (dmax - clamp(v, dmin, dmax)) / (dmax - dmin) * plotH; }
-    var y0 = yOf(0);
-
-    /* x axis labels */
-    var cands = [], seen = {}, span = domEnd - h0;
-    function addCand(i) { if (seen[i]) return; seen[i] = 1; cands.push({ x: xOf(i), text: i === h0 || i === domEnd ? fmtMonth(i) : span > 60 ? String(Math.floor(i / 12)) : fmtMonth(i), idx: i }); }
-    addCand(h0);
-    for (var ci = h0 + 1; ci < domEnd; ci++) { if (span > 60 && ci % 12 !== 0) continue; addCand(ci); }
-    addCand(domEnd);
-    cands.sort(function (a, b) { return a.x - b.x; });
-    var xl = pickLabels(cands, 12, true, left, W - right);
-
-    /* runs of consecutive recorded months */
+    /* lines: broken where months are missing. The blue one starts where the home comes in: before that both are the same. */
     var runs = [], cur = null;
-    vis.forEach(function (r) {
-      if (!r.ok) { cur = null; return; }
-      var p = { i: r.i, x: xOf(r.i), yl: yOf(r.liquid), yt: yOf(r.top), liquid: r.liquid, top: r.top };
-      if (cur && cur[cur.length - 1].i === r.i - 1) cur.push(p); else { cur = [p]; runs.push(cur); }
-    });
-
-    var body = '';
-    /* gridlines and y labels */
-    ticks.forEach(function (t, k) {
-      var y = yOf(t);
-      body += '<line class="mc-gl' + (t === 0 ? ' mc-zero' : '') + '" x1="' + N(left) + '" y1="' + N(y) + '" x2="' + N(W - right) + '" y2="' + N(y) + '"/>';
-      body += '<text class="mc-ax" x="' + N(left - 8) + '" y="' + N(y + 4) + '" text-anchor="end">' + esc(tickLabels[k]) + '</text>';
-    });
-    /* forecast first, so the history sits on top of it */
-    if (fc) {
-      var s0 = rec[rec.length - 1], xs = xOf(lastRec), ys = yOf(s0.top);
-      var lowP = [P(xs, ys)], highP = [], midP = ['M' + P(xs, ys)];
-      fc.forEach(function (p) { var x = xOf(p.i); lowP.push(P(x, yOf(p.low))); highP.push(P(x, yOf(p.high))); midP.push('L' + P(x, yOf(p.mid))); });
-      highP.reverse();
-      body += '<path class="mc-band" d="M' + lowP.join(' L') + ' L' + highP.join(' L') + ' L' + P(xs, ys) + ' Z"/>';
-      body += '<path class="mc-mid" d="' + midP.join(' ') + '"/>';
-    }
-    /* history: a light wash under net worth, then savings, then net worth on top */
-    var lines = '';
+    pts.forEach(function (p) { if (cur && cur[cur.length - 1].i === p.i - 1) cur.push(p); else { cur = [p]; runs.push(cur); } });
+    function path(list, k) { return 'M' + list.map(function (p) { return P(p.x, p[k]); }).join(' L'); }
     runs.forEach(function (run) {
-      var n = run.length;
-      if (n === 1) {
-        lines += '<circle class="mc-dot-save" cx="' + N(run[0].x) + '" cy="' + N(run[0].yl) + '" r="3.5"/><circle class="mc-dot-net" cx="' + N(run[0].x) + '" cy="' + N(run[0].yt) + '" r="4"/>';
-        return;
+      if (run.length > 1) lines += '<path class="mc-t-net" d="' + path(run, 'yt') + '"/>';
+      var part = [];
+      function flush() {
+        if (part.length > 1) {
+          fills += '<path class="mc-t-home" d="' + path(part, 'yt') + ' L' + part.slice().reverse().map(function (p) { return P(p.x, p.yc); }).join(' L') + ' Z"/>';
+          lines = '<path class="mc-t-cash" d="' + path(part, 'yc') + '"/>' + lines;
+        }
+        part = [];
       }
-      var top = run.map(function (p) { return P(p.x, p.yt); }).join(' L');
-      body += '<path class="mc-a-net" d="M' + P(run[0].x, y0) + ' L' + top + ' L' + P(run[n - 1].x, y0) + ' Z"/>';
-      lines += '<path class="mc-l-save" d="M' + run.map(function (p) { return P(p.x, p.yl); }).join(' L') + '"/><path class="mc-l-net" d="M' + top + '"/>';
+      run.forEach(function (p, k) {
+        var near = p.home || (run[k + 1] && run[k + 1].home) || (run[k - 1] && run[k - 1].home);
+        if (near) part.push(p); else flush();
+        if (near && !p.home && part.length > 1) { flush(); part.push(p); }   // the home was sold: a new stretch may follow
+      });
+      flush();
     });
-    body += lines;
-    /* the month compared with, and the latest month */
-    var cmpI = monthIdx(o.compare), cmpRow = fin(cmpI) && cmpI < lastRec && cmpI >= h0 ? rec.filter(function (r) { return r.i === cmpI; })[0] : null;
-    if (cmpRow) body += '<circle class="mc-dot-cmp" cx="' + N(xOf(cmpI)) + '" cy="' + N(yOf(cmpRow.top)) + '" r="5.5"/>';
-    body += '<circle class="mc-dot-net mc-dot-last" cx="' + N(xOf(lastRec)) + '" cy="' + N(yOf(lastRow.top)) + '" r="5.5"/>';
-    /* today */
-    if (fc) {
-      var tx = xOf(fin(nowI) ? clamp(nowI, h0, hEnd) : hEnd);
-      body += '<line class="mc-today" x1="' + N(tx) + '" y1="' + N(plotTop) + '" x2="' + N(tx) + '" y2="' + N(plotBottom) + '"/>';
-      var todayRight = tx + 6 + tw('Today', 12) <= W - right;
-      body += '<text class="mc-ax mc-halo" x="' + N(todayRight ? tx + 6 : tx - 6) + '" y="' + N(plotTop + 13) + '" text-anchor="' + (todayRight ? 'start' : 'end') + '">Today</text>';
+
+    /* points and totals */
+    function box(x, y, w) { return { x0: x - w / 2, x1: x + w / 2, y0: y - 11, y1: y + 3 }; }
+    function hits(b, pad) { return boxes.some(function (q) { return b.x0 < q.x1 + pad && b.x1 > q.x0 - pad && b.y0 < q.y1 && b.y1 > q.y0; }); }
+    function label(p, v, y, cls) {
+      var t = total(v), w = tw(t, 12), x = clamp(p.x, w / 2, W - w / 2), b = box(x, y, w);
+      boxes.push(b);
+      texts += '<text class="mc-val mc-halo ' + cls + '" font-size="12" x="' + N(x) + '" y="' + N(y) + '" text-anchor="middle" data-x0="' + N(b.x0) + '" data-x1="' + N(b.x1) + '" data-y0="' + N(b.y0) + '" data-y1="' + N(b.y1) + '">' + esc(t) + '</text>';
     }
-
-    /* x labels */
-    xl.forEach(function (b) {
-      body += '<line class="mc-tickm" x1="' + N(b.x) + '" y1="' + N(plotBottom) + '" x2="' + N(b.x) + '" y2="' + N(plotBottom + 4) + '"/>';
-      body += '<text class="mc-ax" x="' + N(b.x) + '" y="' + N(plotBottom + 19) + '" text-anchor="' + esc(b.anchor) + '">' + esc(b.text) + '</text>';
+    pts.forEach(function (p) {
+      var up = p.yt <= p.yc;                                                   // a loan above the home's value puts the net worth line below
+      label(p, p.r.top, up ? p.yt - 11 : p.yt + 20, 'mc-v-net');
+      if (p.home) label(p, p.r.cash, up ? p.yc + 20 : p.yc - 11, 'mc-v-cash');
+      if (p.home) dots += '<circle class="mc-t-cash-dot" cx="' + N(p.x) + '" cy="' + N(p.yc) + '" r="4"/>';
+      dots += '<circle class="mc-t-net-dot' + (p.i === hEnd ? ' mc-dot-last' : '') + '" cx="' + N(p.x) + '" cy="' + N(p.yt) + '" r="4.5"/>';
     });
+    var cmpI = monthIdx(o.compare), cmp = fin(cmpI) && cmpI < hEnd ? pts.filter(function (p) { return p.i === cmpI; })[0] : null;
+    if (cmp) dots += '<circle class="mc-dot-cmp" cx="' + N(cmp.x) + '" cy="' + N(cmp.yt) + '" r="5.5"/>';
 
-    /* markers */
-    var mkOut = '';
-    mk.forEach(function (m) {
-      var cy = 15 + m.lane * 26;
-      mkOut += '<line class="mc-mk-tick" x1="' + N(m.x) + '" y1="' + N(cy + 11) + '" x2="' + N(m.x) + '" y2="' + N(plotTop) + '"/>';
+    /* the home: an arrow where a large payment went in, words where the value changes to a market estimate */
+    var ev = [], biggest = 0;
+    pts.forEach(function (p, k) {
+      var b = k ? pts[k - 1].r : null; if (!b) return;
+      var d = p.r.paid - b.paid; biggest = Math.max(biggest, d);
+      var start = b.paid === 0 && b.top === b.cash, f = p.r.pay, what = f.count === 1 && clip(f.label, 24) ? clip(f.label, 24) : start ? 'Downpayment' : 'Home payments';
+      if (fin(f.pct) && f.pct > 0 && what.indexOf('%') < 0) what += ' (' + (f.pct >= 1 ? Math.round(f.pct) : f.pct) + '%)';
+      if (d > 0) ev.push({ p: p, d: d, start: start, lines: (start ? ['Home bought'] : []).concat([what, total(d)]) });
+      if (p.r.valued && !b.valued) ev.push({ p: p, d: 0, lines: ['Now at', 'market estimate'] });
     });
-    mk.forEach(function (m) {
-      var cy = 15 + m.lane * 26, name = m.label || 'Moment';
-      mkOut += '<g class="mc-mk mc-mk-' + esc(m.kind) + '" data-id="' + esc(m.id) + '" tabindex="0" role="button" aria-label="' + esc(name + ', ' + fmtMonth(m.i)) + '"><title>' + esc(name + ' \u00b7 ' + fmtMonth(m.i)) + '</title>' +
-        '<circle class="mc-mk-hit" cx="' + N(m.x) + '" cy="' + N(cy) + '" r="20"/><circle class="mc-mk-dot" cx="' + N(m.x) + '" cy="' + N(cy) + '" r="11"/>' +
-        '<use class="mc-mk-ico" href="#i-' + esc(m.icon) + '" x="' + N(m.x - 7) + '" y="' + N(cy - 7) + '" width="14" height="14"/>' +
-        (m.showLabel ? '<text class="mc-mk-lbl" data-x0="' + N(m.lx0) + '" data-x1="' + N(m.lx1) + '" x="' + N(m.lx0) + '" y="' + N(cy + 4.5) + '">' + esc(m.label) + '</text>' : '') + '</g>';
+    ev = ev.filter(function (e) { return !e.d || e.start || e.d >= biggest / 5; });
+    var bottom = plotBottom, notes = [];
+    function clear(b) {
+      if (b.x0 < 0 || b.x1 > W || b.y0 < 0 || hits(b, 3)) return false;
+      for (var r = 0; r < runs.length; r++) for (var k = 1; k < runs[r].length; k++) {
+        var a = runs[r][k - 1], c = runs[r][k];
+        if (c.x < b.x0 - 3 || a.x > b.x1 + 3) continue;
+        for (var s = 0; s <= 8; s++) {
+          var x = a.x + (c.x - a.x) * s / 8; if (x < b.x0 - 3 || x > b.x1 + 3) continue;
+          var y1 = a.yt + (c.yt - a.yt) * s / 8, y2 = a.yc + (c.yc - a.yc) * s / 8;
+          if ((y1 > b.y0 - 3 && y1 < b.y1 + 3) || (y2 > b.y0 - 3 && y2 < b.y1 + 3)) return false;
+        }
+      }
+      return true;
+    }
+    ev.sort(function (a, b) { return !!b.start - !!a.start || b.d - a.d; });
+    /* arrows first, so that no words end up under one */
+    ev.forEach(function (e) {
+      var p = e.p, top = Math.min(p.yt, p.yc), low = Math.max(p.yt, p.yc), room = low - top;
+      var inside = room >= 36 && p.yt < p.yc, from = inside ? low - 9 : low + 46, to = inside ? top + 10 : low + 28, w = Math.max.apply(null, e.lines.map(function (t) { return tw(t, 12); }));
+      notes.push({ month: idxMonth(p.i), text: e.d ? (e.start ? 'home bought, ' : '') + e.lines.slice(-2).join(', ') : 'now at market estimate' });
+      var arrow = { x0: p.x - 6, x1: p.x + 6, y0: to - 2, y1: from + 2 };
+      e.w = w; e.top = top; e.low = low; e.inside = inside; e.from = from;
+      if (e.d) {
+        if (!inside && hits(arrow, 0)) { e.skip = true; return; }
+        dots += '<path class="mc-arrow" data-month="' + esc(idxMonth(p.i)) + '" d="M' + P(p.x, from) + ' L' + P(p.x, to) + ' M' + P(p.x - 5, to + 6) + ' L' + P(p.x, to) + ' L' + P(p.x + 5, to + 6) + '"/>';
+        boxes.push(arrow); bottom = Math.max(bottom, from + 2);
+      }
     });
+    ev.forEach(function (e) {
+      if (e.skip) return;
+      var p = e.p, top = e.top, low = e.low, from = e.from, inside = e.inside, w = e.w, rows = e.lines.length;
+      /* the words: beside the arrow inside the shaded space, or else under the point */
+      var my = (top + low) / 2 - (rows - 2) * 8, under = (e.d && !inside ? from : low + (p.home ? 22 : 8)) + 16, cx = clamp(p.x, w / 2, W - w / 2);
+      var spots = [[p.x + 11 + w / 2, my], [p.x - 11 - w / 2, my], [p.x + 11 + w / 2, my + 14], [p.x - 11 - w / 2, my + 14], [cx, under], [clamp(p.x + w / 2 + 8, w / 2, W - w / 2), under], [clamp(p.x - w / 2 - 8, w / 2, W - w / 2), under], [cx, under + 30], [cx, under + 60]];
+      for (var k = 0; k < spots.length; k++) {
+        var b = { x0: spots[k][0] - w / 2, x1: spots[k][0] + w / 2, y0: spots[k][1] - 11, y1: spots[k][1] + 3 + 15 * (rows - 1) };
+        if (!clear(b)) continue;
+        boxes.push(b); bottom = Math.max(bottom, b.y1);
+        texts += '<text class="mc-note mc-halo" font-size="12" x="' + N(spots[k][0]) + '" y="' + N(spots[k][1]) + '" text-anchor="middle" data-x0="' + N(b.x0) + '" data-x1="' + N(b.x1) + '" data-y0="' + N(b.y0) + '" data-y1="' + N(b.y1) + '">' + esc(e.lines[0]) +
+          e.lines.slice(1).map(function (t) { return '<tspan class="mc-note2" x="' + N(spots[k][0]) + '" dy="15">' + esc(t) + '</tspan>'; }).join('') + '</text>';
+        break;
+      }
+    });
+    boxes.forEach(function (b) { bottom = Math.max(bottom, b.y1); });
 
-    /* legend */
-    var legY = plotBottom + 30, items = [{ kind: 'line', cls: 'mc-l-net', label: 'Net worth ' + money(lastRow.top, { short: true }) }, { kind: 'line', cls: 'mc-l-save', label: 'Savings and investments ' + money(lastRow.liquid, { short: true }) }];
-    if (fc) items.push({ kind: 'box', cls: 'mc-band', label: 'Forecast, low to high' });
-    var lg = legend(items, left, W - right, legY), H = legY + lg.h + 4;
+    /* months, and under each one its change on the recorded month before */
+    var yM = bottom + 24, H, gap = false, deltas = [];
+    rec.forEach(function (r, k) { if (k) deltas.push({ i: r.i, d: r.top - rec[k - 1].top, far: r.i - rec[k - 1].i > 1 }); });
+    for (var m = h0; m <= hEnd; m++) {
+      body += '<text class="mc-ax" x="' + N(xOf(m)) + '" y="' + N(yM) + '" text-anchor="middle">' + MON[m % 12] + '</text>';
+      if (m === h0 || m === hEnd || m % 12 === 0) body += '<text class="mc-ax mc-ax-on" x="' + N(xOf(m)) + '" y="' + N(yM + 15) + '" text-anchor="middle">' + Math.floor(m / 12) + '</text>';
+    }
+    var yC = yM + 42;
+    body += '<line class="mc-gl" x1="0" y1="' + N(yM + 23) + '" x2="' + N(W) + '" y2="' + N(yM + 23) + '"/>';
+    deltas.forEach(function (q) {
+      var t = q.d === 0 ? 'Same' : total(Math.abs(q.d)), w = tw(t, 12), x = xOf(q.i) - (w + 10) / 2, dir = q.d > 0 ? 'up' : q.d < 0 ? 'dn' : 'no';
+      if (q.far) gap = true;
+      body += '<g class="mc-d mc-d-' + dir + (q.far ? ' mc-d-gap' : '') + '" data-month="' + esc(idxMonth(q.i)) + '" data-x0="' + N(x) + '" data-x1="' + N(x + w + 10) + '">' +
+        (q.d ? '<path d="' + (q.d > 0 ? 'M' + P(x, yC - 1) + ' l4 -7 l4 7 Z' : 'M' + P(x, yC - 8) + ' l4 7 l4 -7 Z') + '"/>' : '') + '<text font-size="12" x="' + N(q.d ? x + 11 : xOf(q.i)) + '" y="' + N(yC) + '"' + (q.d ? '' : ' text-anchor="middle"') + '>' + esc(t) + '</text></g>';
+    });
+    H = yC + 10;
 
-    /* months for the readout */
-    var months = [], fcMap = {};
-    if (fc) fc.forEach(function (p) { fcMap[p.i] = 1; });
-    for (var mi = h0; mi <= hEnd; mi++) months.push({ month: idxMonth(mi), x: Math.round(xOf(mi) * 10) / 10, planned: !!fcMap[mi] });
-    if (fc) fc.forEach(function (p) { if (p.i > hEnd) months.push({ month: idxMonth(p.i), x: Math.round(xOf(p.i) * 10) / 10, planned: true }); });
-
-    var label = 'Net worth over time', desc = 'From ' + fmtMonth(h0) + ' to ' + fmtMonth(hEnd) + '. Latest recorded month ' + fmtMonth(lastRec) + ': savings and investments ' + money(lastRow.liquid) +
-      ', property and set aside ' + money(lastRow.top - lastRow.liquid) + ', net worth ' + money(lastRow.top) + '.' + (fc ? ' A forecast follows, from low to high.' : '') + ' A table of the same figures is available.';
-    var svg = svgOpen(W, H, 'mc-overview', label, desc, ' data-y0="' + N(plotTop) + '" data-y1="' + N(plotBottom) + '"') +
-      '<rect class="mc-hit" x="' + N(left) + '" y="' + N(plotTop) + '" width="' + N(plotW) + '" height="' + N(plotH) + '"/>' +
-      body + mkOut + lg.html + '</svg>';
-    return { svg: svg, W: W, H: H, months: months, markers: mk.map(function (m) { return { id: m.id, x: Math.round(m.x * 10) / 10 }; }) };
+    var months = [];
+    for (var mi = h0; mi <= hEnd; mi++) months.push({ month: idxMonth(mi), x: Math.round(xOf(mi) * 10) / 10 });
+    var ld = deltas[deltas.length - 1], desc = 'From ' + fmtMonth(h0) + ' to ' + fmtMonth(hEnd) + '. Latest month, ' + fmtMonth(hEnd) + ': ' + (hasHome ? 'net worth including home ' + money(last.top) + ', cash, investments and CPF ' + money(last.cash) : 'net worth ' + money(last.top)) + '.' +
+      (ld ? ' The latest change is ' + money(ld.d, { sign: true }) + '.' : '') + notes.slice().sort(function (a, b) { return a.month < b.month ? -1 : 1; }).map(function (q) { return ' ' + fmtMonth(monthIdx(q.month)) + ': ' + q.text + '.'; }).join('') + ' A table of the same figures is available.';
+    var svg = svgOpen(W, H, 'mc-overview', 'Net worth over time', desc, ' data-y0="' + N(plotTop - 8) + '" data-y1="' + N(yM - 14) + '"') +
+      '<rect class="mc-hit" x="0" y="0" width="' + N(W) + '" height="' + N(H) + '"/>' + fills + body + lines + dots + texts + '</svg>';
+    var tri = function (c, d) { return '<svg class="mc-k-tri ' + c + '" width="9" height="8" viewBox="0 0 8 7" aria-hidden="true"><path d="' + d + '"/></svg>'; };
+    var lg = '<ul class="mc-key"><li><i class="mc-k-net"></i>' + (hasHome ? 'Including home' : 'Net worth') + '</li>' + (hasHome ? '<li><i class="mc-k-cash"></i>Cash, investments and CPF</li>' : '') +
+      (deltas.length ? '<li>' + tri('mc-d-up', 'M0 7 l4 -7 l4 7 Z') + tri('mc-d-dn', 'M0 0 l4 7 l4 -7 Z') + 'Change each month</li>' : '') + '</ul>';
+    return { svg: svg, legend: lg, W: W, H: H, months: months, gap: gap, notes: notes };
   }
 
   /* ---------- property bar ---------- */
@@ -357,16 +335,20 @@
     return shareBar(parts, whole, 'Share of the price: ');
   }
 
-  /* What net worth is made of. A part below zero has no share, so there is a list without a bar then. */
+  /* What net worth is made of: a row for each part with its own bar, so there are no shades to match.
+   * A part below zero has no share, so there are rows without bars then. */
   function mix(o) {
     o = o || {};
-    var parts = [
-      { cls: 'mc-s-cash', label: 'Savings and investments', v: fin(o.liquid) ? o.liquid : 0 },
-      { cls: 'mc-s-cpf', label: 'Property', v: fin(o.property) ? o.property : 0 },
-      { cls: 'mc-s-aside', label: 'Set aside for property', v: fin(o.reserved) ? o.reserved : 0 }
-    ].filter(function (p, k) { return k === 0 || p.v !== 0; });
-    var sum = parts.reduce(function (a, p) { return a + p.v; }, 0), ok = sum > 0 && parts.every(function (p) { return p.v >= 0; });
-    return shareBar(parts, ok ? sum : 0, 'Share of net worth: ');
+    var g = o.groups && typeof o.groups === 'object' ? o.groups : null, val = function (v) { return fin(v) ? v : 0; };
+    var parts = (g ? [['Cash savings', g.cash], ['Investments', g.investments], ['CPF', g.cpf]] : [['Savings and investments', o.liquid]])
+      .concat([['Set aside for property', o.reserved], ['Home', o.property]]).map(function (q) { return { label: q[0], v: val(q[1]) }; });
+    var some = parts.filter(function (p) { return p.v !== 0; });
+    if (!some.length) some = parts.slice(0, 1);
+    var sum = some.reduce(function (s, p) { return s + p.v; }, 0), ok = sum > 0 && some.every(function (p) { return p.v >= 0; });
+    return '<ul class="mc-mix">' + some.map(function (p) {
+      return '<li><span class="mc-lg-name">' + esc(p.label) + '</span><span class="mc-lg-val">' + esc(money(p.v)) + '</span>' +
+        (ok ? '<span class="mc-lg-pct">' + esc(pctText(pct(p.v, sum))) + '</span><svg class="mc-mix-bar" width="100%" height="8" aria-hidden="true"><rect class="mc-mix-t" width="100%" height="8" rx="4"/><rect class="mc-mix-v" width="' + N(Math.max(1, p.v / sum * 100)) + '%" height="8" rx="4"/></svg>' : '') + '</li>';
+    }).join('') + '</ul>';
   }
 
   function shareBar(parts, whole, intro) {
@@ -475,7 +457,7 @@
   }
 
   /* ---------- shared: index numbers and percentages only ---------- */
-  var OVERVIEW_KEYS = { kind: 1, width: 1, shape: 1, months: 1, net: 1, savings: 1, property: 1, fcMonths: 1, low: 1, mid: 1, high: 1 };
+  var OVERVIEW_KEYS = { kind: 1, width: 1, shape: 1, months: 1, net: 1, savings: 1, property: 1 };
   var SALARY_KEYS = { kind: 1, width: 1, shape: 1, years: 1, total: 1, base: 1, change: 1, partial: 1 };
 
   function bad(msg) { var e = new TypeError('shared(): ' + msg); throw e; }
@@ -518,22 +500,16 @@
     if (sav) net.forEach(function (v, k) {
       if (v === null ? sav[k] !== null || prop[k] !== null : sav[k] === null || prop[k] === null || Math.abs(sav[k] + prop[k] - v) > 0.25) bad('savings and property must add up to net');
     });
-    var fi = [], low = null, mid = null, high = null;
-    if (s.fcMonths != null || s.low != null || s.mid != null || s.high != null) {
-      fi = months(s.fcMonths, 'fcMonths');
-      low = series(s.low, fi.length, 'low', false); mid = series(s.mid, fi.length, 'mid', false); high = series(s.high, fi.length, 'high', false);
-      for (i = 0; i < fi.length; i++) if (fi[i] <= mi[n - 1] || (i && fi[i] <= fi[i - 1])) bad('fcMonths must follow months, in order');
-    }
-    var hasFc = fi.length > 0, narrow = W < 520;
-    var hEnd = mi[n - 1], h0 = mi[0], fcEnd = hasFc ? fi[fi.length - 1] : hEnd;
+    var narrow = W < 520;
+    var hEnd = mi[n - 1], h0 = mi[0];
     var lo = 0, hi = 100;
-    [net, sav, prop, low, mid, high].forEach(function (a) { if (a) a.forEach(function (v) { if (v !== null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }); });
+    [net, sav, prop].forEach(function (a) { if (a) a.forEach(function (v) { if (v !== null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }); });
     var ticks = niceTicks(lo, hi, 4), dmin = ticks[0], dmax = ticks[ticks.length - 1];
     var labs = ticks.map(function (t) { return String(Math.round(t * 10) / 10); }), maxLab = 0;
     labs.forEach(function (t) { maxLab = Math.max(maxLab, t.length); });
     var left = Math.max(36, Math.ceil(maxLab * 7.2) + 14), right = 14, plotW = W - left - right;
     var plotTop = 12, plotH = narrow ? 200 : 260, plotBottom = plotTop + plotH;
-    function xOf(m) { return fcEnd === h0 ? left + plotW / 2 : left + (m - h0) / (fcEnd - h0) * plotW; }
+    function xOf(m) { return hEnd === h0 ? left + plotW / 2 : left + (m - h0) / (hEnd - h0) * plotW; }
     function yOf(v) { return plotTop + (dmax - clamp(v, dmin, dmax)) / (dmax - dmin) * plotH; }
     function runsOf(arr, idxs) {
       var out = [], cur = null;
@@ -557,27 +533,14 @@
       var y = yOf(t);
       body += '<line class="mc-gl' + (t === 0 ? ' mc-zero' : '') + '" x1="' + N(left) + '" y1="' + N(y) + '" x2="' + N(W - right) + '" y2="' + N(y) + '"/><text class="mc-ax" x="' + N(left - 8) + '" y="' + N(y + 4) + '" text-anchor="end">' + esc(labs[k]) + '</text>';
     });
-    var lastNet = -1;
-    for (i = n - 1; i >= 0; i--) if (net[i] !== null) { lastNet = i; break; }
-    if (hasFc && lastNet === n - 1) {
-      var xs = xOf(hEnd), ys = yOf(net[lastNet]), lp = [P(xs, ys)], hp = [], mp = ['M' + P(xs, ys)];
-      fi.forEach(function (m, k) {
-        if (low[k] === null || mid[k] === null || high[k] === null) return;
-        var x = xOf(m); lp.push(P(x, yOf(Math.min(low[k], high[k])))); hp.push(P(x, yOf(Math.max(low[k], high[k])))); mp.push('L' + P(x, yOf(mid[k])));
-      });
-      hp.reverse();
-      body += '<path class="mc-band" d="M' + lp.join(' L') + ' L' + hp.join(' L') + ' L' + P(xs, ys) + ' Z"/><path class="mc-mid" d="' + mp.join(' ') + '"/>';
-    }
     if (prop) body += drawLine(prop, 'mc-l-prop');
     if (sav) body += drawLine(sav, 'mc-l-save');
     body += drawLine(net, 'mc-l-net');
-    var tx = xOf(hEnd);
-    if (hasFc) body += '<line class="mc-today" x1="' + N(tx) + '" y1="' + N(plotTop) + '" x2="' + N(tx) + '" y2="' + N(plotBottom) + '"/>';
-    var span = fcEnd - h0, cands = [], seen = {};
-    function addC(m) { if (seen[m]) return; seen[m] = 1; cands.push({ x: xOf(m), text: m === h0 || m === fcEnd ? fmtMonth(m) : span > 60 ? String(Math.floor(m / 12)) : fmtMonth(m), idx: m }); }
+    var span = hEnd - h0, cands = [], seen = {};
+    function addC(m) { if (seen[m]) return; seen[m] = 1; cands.push({ x: xOf(m), text: m === h0 || m === hEnd ? fmtMonth(m) : span > 60 ? String(Math.floor(m / 12)) : fmtMonth(m), idx: m }); }
     addC(h0);
-    for (var c = h0 + 1; c < fcEnd; c++) { if (span > 60 && c % 12 !== 0) continue; addC(c); }
-    addC(fcEnd);
+    for (var c = h0 + 1; c < hEnd; c++) { if (span > 60 && c % 12 !== 0) continue; addC(c); }
+    addC(hEnd);
     cands.sort(function (a, b) { return a.x - b.x; });
     pickLabels(cands, 12, true, left, W - right).forEach(function (b) {
       body += '<line class="mc-tickm" x1="' + N(b.x) + '" y1="' + N(plotBottom) + '" x2="' + N(b.x) + '" y2="' + N(plotBottom + 4) + '"/><text class="mc-ax" x="' + N(b.x) + '" y="' + N(plotBottom + 19) + '" text-anchor="' + esc(b.anchor) + '">' + esc(b.text) + '</text>';
@@ -585,12 +548,10 @@
     var items = [{ kind: 'line', cls: 'mc-l-net', label: 'Net worth' }];
     if (sav) items.push({ kind: 'line', cls: 'mc-l-save', label: 'Savings and investments' });
     if (prop) items.push({ kind: 'line', cls: 'mc-l-prop', label: 'Property and set aside' });
-    if (hasFc) items.push({ kind: 'box', cls: 'mc-band', label: 'Forecast, low to high' });
     var legY = plotBottom + 30, lg = legend(items, left, W - right, legY), capY = legY + lg.h + 14, H = capY + 10;
     var caption = sav ? 'Index: net worth in the first month = 100' : 'Index: first month = 100';
     var months2 = [];
-    for (i = 0; i < n; i++) months2.push({ month: idxMonth(mi[i]), x: Math.round(xOf(mi[i]) * 10) / 10, planned: false });
-    fi.forEach(function (m) { months2.push({ month: idxMonth(m), x: Math.round(xOf(m) * 10) / 10, planned: true }); });
+    for (i = 0; i < n; i++) months2.push({ month: idxMonth(mi[i]), x: Math.round(xOf(mi[i]) * 10) / 10 });
     var out = svgOpen(W, H, 'mc-shared mc-overview', 'Shape of net worth over time, as an index', caption + '. The picture shows the trend only. Dollar amounts are not included.', ' data-y0="' + N(plotTop) + '" data-y1="' + N(plotBottom) + '"') +
       '<rect class="mc-hit" x="' + N(left) + '" y="' + N(plotTop) + '" width="' + N(plotW) + '" height="' + N(plotH) + '"/>' + body + lg.html +
       '<text class="mc-cap" x="' + N(left) + '" y="' + N(capY) + '">' + esc(caption) + '</text></svg>';
@@ -708,25 +669,17 @@
     /* overview */
     var rows = normHistory(o.history), rec = rows.filter(function (r) { return r.ok; });
     if (!rec.length) return '';
-    var nowI = monthIdx(o.now), lastRec = rec[rec.length - 1].i, hEnd = Math.max(rows[rows.length - 1].i, fin(nowI) ? nowI : -Infinity);
-    var range = o.range === '1y' || o.range === '5y' ? o.range : 'all';
-    var h0 = range === '1y' ? Math.max(rows[0].i, hEnd - 11) : range === '5y' ? Math.max(rows[0].i, hEnd - 59) : rows[0].i;
-    h0 = Math.min(h0, lastRec);
+    var h0 = rec[0].i, hEnd = rec[rec.length - 1].i;
     var byI = {};
     rows.forEach(function (r) { byI[r.i] = r; });
-    var trs = [];
+    var trs = [], was = null;
     for (var i = h0; i <= hEnd; i++) {
       var r = byI[i];
-      trs.push(r && r.ok ? '<tr><th scope="row">' + esc(fmtMonth(i)) + '</th>' + td(money(r.liquid), 'mc-n') + td(money(r.top - r.liquid), 'mc-n') + td(money(r.top), 'mc-n') + '</tr>' :
-        '<tr><th scope="row">' + esc(fmtMonth(i)) + '</th><td colspan="3" class="mc-miss">Not recorded</td></tr>');
+      trs.push(r && r.ok ? '<tr><th scope="row">' + esc(fmtMonth(i)) + '</th>' + td(money(r.cash), 'mc-n') + td(money(r.home), 'mc-n') + td(money(r.top), 'mc-n') + td(was ? money(r.top - was.top, { sign: true }) : '\u2013', 'mc-n') + '</tr>' :
+        '<tr><th scope="row">' + esc(fmtMonth(i)) + '</th><td colspan="4" class="mc-miss">Not recorded</td></tr>');
+      if (r && r.ok) was = r;
     }
-    var out2 = tbl('Net worth by month', ['Month', 'Savings and investments', 'Property and set aside', 'Net worth'], trs.reverse());
-    var fc = normForecast(o.forecast, lastRec);
-    if (fc) {
-      var ft = [];
-      fc.forEach(function (q, k) { if ((q.i + 1) % 12 === 0 || k === fc.length - 1) ft.push('<tr><th scope="row">' + esc(fmtMonth(q.i)) + '</th>' + td(money(q.low), 'mc-n') + td(money(q.mid), 'mc-n') + td(money(q.high), 'mc-n') + '</tr>'); });
-      out2 += tbl('Forecast net worth (an estimate)', ['Month', 'Low', 'Middle', 'High'], ft);
-    }
+    var out2 = tbl('Net worth by month', ['Month', 'Cash, investments and CPF', 'Home', 'Net worth', 'Change'], trs.reverse());
     return out2;
   }
 
@@ -761,16 +714,13 @@
       var r = svg.getBoundingClientRect(), vb = svg.viewBox && svg.viewBox.baseVal, vw = vb && vb.width ? vb.width : r.width;
       return (e.clientX - r.left) * (vw / (r.width || 1));
     }
-    function inMarker(e) { var t = e.target; return !!(t && t.closest && t.closest('.mc-mk')); }
-    function onMove(e) { if (inMarker(e)) return; show(nearest(fromEvent(e))); }
+    function onMove(e) { show(nearest(fromEvent(e))); }
     function onLeave(e) { if (e.pointerType === 'mouse') show(null); }
     function onKey(e) {
       if (e.target !== svg || !items.length) return;
       var k = e.key, n = items.length, next = cur;
-      var lastRec = n - 1;
-      while (lastRec > 0 && items[lastRec] && items[lastRec].planned) lastRec--;
       if (k === 'ArrowRight') next = cur === null ? 0 : Math.min(n - 1, cur + 1);
-      else if (k === 'ArrowLeft') next = cur === null ? lastRec : Math.max(0, cur - 1);
+      else if (k === 'ArrowLeft') next = cur === null ? n - 1 : Math.max(0, cur - 1);
       else if (k === 'Home') next = 0;
       else if (k === 'End') next = n - 1;
       else if (k === 'Escape') next = null;

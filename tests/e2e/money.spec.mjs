@@ -54,10 +54,6 @@ async function seedMoney(page) {
     await m.set('salary/s1', { from: '2022-01', title: 'Analyst', monthly: 600000, note: '' });
     await m.set('salary/s2', { from: '2024-07', title: 'Senior analyst', monthly: 800000, note: '' });
     await m.set('bonuses/b1', { paidOn: '2025-03', amount: 1500000, kind: 'cash', note: '' });
-    await m.set('plan/l1', { label: 'CPF contribution', accountId: 'a3', dir: 'in', amount: 150000, every: 'month', start: now, end: '' });
-    await m.set('plan/l2', { label: 'Monthly investing', accountId: 'a2', dir: 'in', amount: 100000, every: 'month', start: now, end: '' });
-    await m.set('plan/l3', { label: 'Insurance', accountId: 'a1', dir: 'out', amount: 30000, every: 'month', start: now, end: '' });
-    await m.set('settings/main', { rates: { low: 0, mid: 4, high: 8 }, years: 10 });
   }, { SEEDA: SEED.accounts, months: [5, 4, 3, 2, 1, 0].map(monthAgo), days: { booked: dayIn(4), keys: monthAgo(-14), due: monthAgo(-3) }, now: monthAgo(0) });
 }
 const SEED_AMOUNTS = ['12,300', '61,500', '48,700', '12300', '1230000', '4870000', '2100000', '3000000', '48,700', '21,000', '30,000', '1,000,000', '100000000', '600000', '800000', '5,000,000'];
@@ -526,21 +522,24 @@ test.describe('forms', () => {
 });
 
 test.describe('the four views', () => {
-  test('overview: figures, chart, table, markers open the moment in Career', async ({ page }) => {
+  test('overview: figures, chart, table, the home as an arrow', async ({ page }) => {
     await openMoneyWithData(page);
     await expect(page.locator('.mo-kicker')).toContainText('Net worth');
     await expect(page.locator('.mo-change')).toContainText('compared with');
-    await page.getByRole('button', { name: 'Show forecast' }).click();
-    await expect(page.getByText('An estimate based on your plan and growth rates. Actual results will differ.')).toBeVisible();
+    await expect(page.locator('#moChart g.mc-d')).toHaveCount(5);   // six months, five changes
+    await page.locator('#moChart svg.mc-svg').focus(); await page.keyboard.press('End');
+    for (const x of ['Cash', 'Investments', 'CPF']) await expect(page.locator('#moReadout dt').getByText(x, { exact: true })).toBeVisible();
+    for (const x of ['Cash savings', 'Investments', 'CPF', 'Home']) await expect(page.locator('.mc-mix').getByText(x, { exact: true })).toBeVisible();
+    await expect(page.locator('#moReadout')).toContainText('Change'); await expect(page.locator('#moReadout')).toContainText('+$3,000');
+    await expect(page.getByText(/forecast|growth rate/i)).toHaveCount(0);
     await page.getByRole('button', { name: 'Show as table' }).click();
     await expect(page.locator('.mc-table').first()).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Accounts' })).toBeVisible();
     await expect(page.getByText('Set aside for property').first()).toBeVisible();
-    // the career moment "Promoted to Senior Analyst" is a marker; a tap opens it in Career
-    const mk = page.locator('.mc-mk-career').first();
-    await mk.click();
-    await expect(page.getByRole('tab', { name: 'Career' })).toHaveAttribute('aria-selected', 'true');
-    await expect(page.locator('#detail')).toBeVisible();
+    // the home is told by an arrow on the chart, not by an entry in the key
+    await expect(page.locator('#moChart .mc-arrow').first()).toBeVisible(); await expect(page.locator('#moChart .mc-note').first()).toContainText('Home bought');
+    await expect(page.locator('.mc-key')).toContainText('Cash, investments and CPF'); await expect(page.locator('.mc-key')).not.toContainText('Your home');
+    await expect(page.locator('#moChart .mc-mk')).toHaveCount(0);
   });
 
   test('property: percentage, steps with their state, costs apart', async ({ page }) => {
@@ -573,34 +572,6 @@ test.describe('the four views', () => {
     await sheet(page).getByRole('button', { name: 'Save' }).click();
     await expect(sheet(page)).toBeHidden();
   });
-
-  test('plan: lists, rates, warnings in plain words', async ({ page }) => {
-    await openMoneyWithData(page);
-    await page.getByRole('tab', { name: 'Plan' }).click();
-    await expect(page.getByRole('heading', { name: 'Coming in' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Going out' })).toBeVisible();
-    await expect(page.getByText('CPF contribution')).toBeVisible();
-    await expect(page.getByText('Yearly growth, before any new contributions.').first()).toBeVisible();
-    await expect(page.getByText(/The forecast is incomplete/)).toBeVisible();
-    await expect(page.getByText(/has no expected month/)).toBeVisible();
-    await page.getByRole('button', { name: 'Edit', exact: true }).last().click();
-    await sheet(page).getByLabel('Low').fill('1.5');
-    await sheet(page).getByLabel('High').fill('abc');
-    await sheet(page).getByRole('button', { name: 'Save' }).click();
-    await expect(sheet(page).getByText('Use a number such as 4 or 4.5.')).toBeVisible();
-    await sheet(page).getByLabel('High').fill('9');
-    await sheet(page).getByRole('button', { name: 'Save' }).click();
-    await expect(sheet(page)).toBeHidden();
-    await expect(page.getByText('1.5%')).toBeVisible();
-  });
-
-  test('plan: running short is said plainly', async ({ page }) => {
-    await openMoneyWithData(page);
-    await page.evaluate(() => window.__money.set('plan/l9', { label: 'Big bill', accountId: 'a1', dir: 'out', amount: 900000, every: 'month', start: new Date().toISOString().slice(0, 7), end: '' }));
-    await page.getByRole('tab', { name: 'Plan' }).click();
-    // a cash account does not grow, so all three estimates agree and the warning is said once
-    await expect(page.getByText(/Everyday would run short in .* by about \$[\d,]+, whichever growth rate applies\./)).toHaveCount(1);
-  });
 });
 
 test.describe('what changed', () => {
@@ -621,14 +592,31 @@ test.describe('what changed', () => {
     await expect(said).toHaveText('compared with ' + label(months.length - months.indexOf(old.length ? old[old.length - 1] : months[0])));
   });
 
-  test('overview: a fall is said and shown as a fall, and the forecast waits to be asked for', async ({ page }) => {
+  test('overview: many months scroll inside the chart, latest first, with a bar that always shows', async ({ page }) => {
+    await openMoneyWithData(page);
+    await page.evaluate(async ms => { for (const [i, m] of ms.entries()) await window.__money.set('months/' + m, { balances: { a1: 900000 + i * 30000, a2: 4000000, a3: 2000000, a4: 1000000 }, asOf: '', note: '' }); }, Array.from({ length: 24 }, (_, i) => monthAgo(30 - i)));
+    const sc = page.locator('#moChart .mc-scroll'), place = () => sc.evaluate(e => Math.round(e.scrollWidth - e.clientWidth - e.scrollLeft));
+    await expect(page.locator('#moChart g.mc-d')).toHaveCount(30 - 1);
+    expect(await sc.evaluate(e => e.scrollWidth > e.clientWidth + 100)).toBe(true); expect(await place()).toBeLessThanOrEqual(1);
+    expect(await noSideways(page)).toBe(true);
+    await expect(page.locator('#moReadout')).toContainText('for earlier months.');
+    await sc.evaluate(e => { e.scrollLeft = 120; }); await page.waitForTimeout(100); const was = await place();
+    await pick(page, 'Last month'); expect(Math.abs(await place() - was)).toBeLessThanOrEqual(2);      // choosing a month to compare with keeps the place
+    await page.locator('#moChart svg.mc-svg').focus(); await page.keyboard.press('End'); expect(await place()).toBeLessThan(60);
+    const bar = page.getByRole('slider', { name: 'Scroll through the months' }); await expect(bar).toBeVisible();
+    await bar.evaluate(e => { e.value = '0'; e.dispatchEvent(new Event('input', { bubbles: true })); }); expect(await sc.evaluate(e => e.scrollLeft)).toBe(0);
+    await expect(bar).toHaveAttribute('aria-valuetext', /^\w{3} \d{4} to \w{3} \d{4}$/);
+    await sc.evaluate(e => { e.scrollLeft = 200; }); await expect(bar).toHaveValue('200');                      // swiping moves the bar too
+    await bar.focus(); await page.keyboard.press('ArrowRight'); await expect.poll(() => sc.evaluate(e => e.scrollLeft)).toBeGreaterThan(240);
+    await pick(page, 'Since start'); await expect(page.locator('#moChart g.mc-d')).toHaveCount(29); await expect(bar).toBeVisible();   // never squeezed
+  });
+
+  test('overview: a fall is said and shown as a fall', async ({ page }) => {
     await openMoneyWithData(page);
     await page.evaluate(m => window.__money.set('months/' + m, { balances: { a1: 100, a2: 100, a3: 100, a4: 100 }, asOf: '', note: '' }), monthAgo(0));
     await pick(page, 'Last month');
     await expect(page.locator('.mo-change .mo-chip.dn')).toContainText('Down $');
-    await expect(page.locator('.mc-band')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Show forecast' }).click(); await expect(page.locator('#moChart .mc-band').first()).toBeVisible();
-    await page.getByRole('button', { name: 'Hide forecast' }).click(); await expect(page.locator('.mc-band')).toHaveCount(0);
+    await expect(page.locator('#moChart .mc-d-dn')).toHaveCount(2);   // the month and the key
   });
 
   test('salary: any year can be chosen, by tap and by arrow key, and a raise opens for editing', async ({ page }) => {
@@ -652,7 +640,7 @@ test.describe('load figures from a file', () => {
   const good = () => ({ altitudeMoney: 1, data: {
     accounts: [{ id: 'f1', name: 'Pot', group: 'cash', grows: false, order: 0, closedFrom: '' }],
     months: [2, 1, 0].map((k, i) => ({ id: monthAgo(k), balances: { f1: 100000 * (i + 1) }, asOf: '', note: '' })),
-    salary: [{ id: 'fs', from: '2024-01', title: 'Analyst', monthly: 100000, note: '' }], settings: { rates: { low: 1, mid: 2, high: 3 }, years: 5 } } });
+    salary: [{ id: 'fs', from: '2024-01', title: 'Analyst', monthly: 100000, note: '' }], plan: [{ id: 'old' }], settings: { years: 5 } } });   // a file from an older version still loads
   const open = async page => { await page.getByRole('button', { name: 'Load figures from a file' }).click(); await expect(sheet(page).getByRole('heading', { name: 'Load figures from a file' })).toBeVisible(); };
   const pick = (page, f) => sheet(page).locator('input[type=file]').setInputFiles(f);
 
@@ -663,14 +651,14 @@ test.describe('load figures from a file', () => {
     expect(await page.evaluate(() => window.__money.list('months').length)).toBe(0);
     await sheet(page).getByRole('button', { name: 'Load these figures' }).click();
     await expect(sheet(page)).toBeHidden(); await expect(page.locator('.mo-big')).toHaveText('$3,000');
-    expect(await page.evaluate(() => [window.__money.list('months').length, window.__money.list('salary').length, window.__money.list('settings')[0].years])).toEqual([3, 1, 5]);
+    expect(await page.evaluate(() => [window.__money.list('months').length, window.__money.list('salary').length, window.__money.list('settings').length, window.__money.list('plan').length])).toEqual([3, 1, 0, 0]);
     await open(page); await pick(page, file(good()));
     await expect(sheet(page).getByText('Everything in this file is already here.')).toBeVisible();
     await expect(sheet(page).getByRole('button', { name: 'Load these figures' })).toHaveCount(0);
   });
 
   test('says how many records it replaces and leaves the others', async ({ page }) => {
-    await openMoneyWithData(page); const g = good(); g.data.accounts[0].id = 'a1'; g.data.months = []; g.data.settings = undefined;
+    await openMoneyWithData(page); const g = good(); g.data.accounts[0].id = 'a1'; g.data.months = [];
     await open(page); await pick(page, file(g));
     await expect(sheet(page).getByText('1 record you already have will be replaced by the file. The rest of your figures stay.')).toBeVisible();
     await sheet(page).getByRole('button', { name: 'Load these figures' }).click(); await expect(sheet(page)).toBeHidden();
@@ -725,10 +713,10 @@ test.describe('sharing', () => {
 
 test.describe('layout and keyboard', () => {
   for (const width of [320, 390, 820, 1280]) {
-    test(`no sideways scrolling at ${width} px, four tabs fit`, async ({ page }) => {
+    test(`no sideways scrolling at ${width} px, three tabs fit`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await openMoneyWithData(page);
-      for (const v of ['Overview', 'Property', 'Salary', 'Plan']) {
+      for (const v of ['Overview', 'Property', 'Salary']) {
         await page.getByRole('tab', { name: v, exact: true }).click();
         expect(await noSideways(page), v).toBe(true);
       }
@@ -762,7 +750,7 @@ test.describe('layout and keyboard', () => {
 test.describe('screenshots', () => {
   test.skip(!SHOTS, 'set MONEY_SHOTS to a folder to write the screenshots');
   const shot = (page, name) => page.screenshot({ path: SHOTS + '/' + name, fullPage: true });
-  test('setup, overview, month form, property, plan', async ({ page, browserName }, info) => {
+  test('setup, overview, month form, property', async ({ page, browserName }, info) => {
     const phone = info.project.name === 'phone';
     if (!phone) await page.setViewportSize({ width: 820, height: 1100 });
     await page.emulateMedia({ colorScheme: 'light' });
@@ -778,9 +766,6 @@ test.describe('screenshots', () => {
       await page.emulateMedia({ colorScheme: 'light' }); await page.waitForTimeout(300);
       await page.getByRole('button', { name: 'Update balances' }).first().click();
       await shot(page, 'mo-month-form-390-light.png');
-      await page.keyboard.press('Escape');
-      await page.getByRole('tab', { name: 'Plan' }).click();
-      await shot(page, 'mo-plan-390-light.png');
     } else {
       await page.getByRole('tab', { name: 'Property' }).click();
       await shot(page, 'mo-property-820-light.png');

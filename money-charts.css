@@ -1,11 +1,11 @@
 /* Altitude money charts. Tokens from docs/money-ui.md; the rest comes from index.html (--ink, --muted, --line, --surface ...). */
 :root{
-  --m-save:#1D4ED8; --m-save-2:#6690F0; --m-prop:#6690F0; --m-aside:#C9D8FB; --m-rest:#DDE3EB; --m-loan:#64748B;
+  --m-save:#1D4ED8; --m-save-2:#6690F0; --m-prop:#6690F0; --m-aside:#C9D8FB; --m-rest:#DDE3EB; --m-loan:#64748B; --m-total:#1E3A8A; --m-cash:#4C8DF6;
 }
 @media (prefers-color-scheme: dark){
-  :root:not([data-theme="light"]){ --m-save:#2F62DB; --m-save-2:#739AF2; --m-prop:#739AF2; --m-aside:#2B416F; --m-rest:#364352; --m-loan:#94A3B8; }
+  :root:not([data-theme="light"]){ --m-total:#C7D7FB; --m-save:#2F62DB; --m-save-2:#739AF2; --m-prop:#739AF2; --m-aside:#2B416F; --m-rest:#364352; --m-loan:#94A3B8; }
 }
-:root[data-theme="dark"]{ --m-save:#2F62DB; --m-save-2:#739AF2; --m-prop:#739AF2; --m-aside:#2B416F; --m-rest:#364352; --m-loan:#94A3B8; }
+:root[data-theme="dark"]{ --m-total:#C7D7FB; --m-save:#2F62DB; --m-save-2:#739AF2; --m-prop:#739AF2; --m-aside:#2B416F; --m-rest:#364352; --m-loan:#94A3B8; }
 
 .mc-svg{display:block;max-width:100%;height:auto;touch-action:pan-y;user-select:none;-webkit-user-select:none;outline:none;overflow:hidden}
 .mc-svg:focus-visible{outline:2px solid var(--focus,#1D4ED8);outline-offset:2px;border-radius:6px}
@@ -22,7 +22,6 @@
 .mc-val{font-family:var(--font-body,system-ui,sans-serif);font-weight:600;fill:var(--ink,#14202B)}
 .mc-val2{font-weight:500;fill:var(--muted,#5B6776)}
 
-.mc-a-net{fill:var(--m-save);fill-opacity:.07;stroke:none}
 .mc-l-net{fill:none;stroke:var(--ink,#14202B);stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
 .mc-l-save{fill:none;stroke:var(--m-save);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
 .mc-l-prop{fill:none;stroke:var(--m-prop);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
@@ -31,20 +30,32 @@
 .mc-dot-last{stroke-width:2.5}
 .mc-dot-cmp{fill:var(--surface,#fff);stroke:var(--ink,#14202B);stroke-width:2.5}
 .mc-l-prop-dot{fill:var(--m-prop)}
-.mc-band{fill:var(--muted,#5B6776);fill-opacity:.2;stroke:none}
-.mc-mid{fill:none;stroke:var(--ink,#14202B);stroke-width:2;stroke-dasharray:1 5;stroke-linecap:round}
-.mc-today{stroke:var(--muted,#5B6776);stroke-width:1;stroke-dasharray:4 4}
-.mc-cross{stroke:var(--ink,#14202B);stroke-width:1;stroke-opacity:.6}
 
-/* markers */
-.mc-mk{cursor:pointer;outline:none}
-.mc-mk-hit{fill:transparent}
-.mc-mk-dot{fill:var(--c-career,#1D4ED8);stroke:var(--surface,#fff);stroke-width:2}
-.mc-mk-property .mc-mk-dot{fill:var(--flat,#475569)}
-.mc-mk-ico{color:var(--mk-ink,#fff)}
-.mc-mk:focus-visible .mc-mk-dot,.mc-mk:hover .mc-mk-dot{stroke:var(--focus,#1D4ED8);stroke-width:3}
-.mc-mk-lbl{font:500 13px var(--font-body,system-ui,sans-serif);fill:var(--ink,#14202B);pointer-events:none}
-.mc-mk-tick{stroke:var(--line-strong,#C3CCD7);stroke-width:1}
+/* overview: net worth with the home over the same without it; as wide as its months, scrolled inside its box */
+.mc-scroll{scrollbar-width:none;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+.mc-scroll::-webkit-scrollbar{display:none}
+.mc-svg.mc-overview{max-width:none;touch-action:pan-x pan-y}
+.mc-t-net{fill:none;stroke:var(--m-total);stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
+.mc-t-cash{fill:none;stroke:var(--m-cash);stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
+.mc-t-home{fill:var(--m-cash);fill-opacity:.07;stroke:none}
+.mc-t-net-dot,.mc-t-cash-dot{fill:var(--m-total);stroke:var(--surface,#fff);stroke-width:2}
+.mc-t-cash-dot{fill:var(--m-cash)}
+.mc-overview .mc-dot-cmp{stroke:var(--m-total)}
+.mc-arrow{fill:none;stroke:var(--m-total);stroke-width:2.25;stroke-linecap:round;stroke-linejoin:round}
+.mc-v-cash{font-weight:500;fill:var(--muted,#5B6776)}
+.mc-note{font-family:var(--font-body,system-ui,sans-serif);font-weight:600;fill:var(--ink,#14202B)}
+.mc-note2{font-weight:400;fill:var(--muted,#5B6776)}
+.mc-d text{font-family:var(--font-body,system-ui,sans-serif);font-weight:500;font-variant-numeric:tabular-nums;fill:var(--ink,#14202B)}
+.mc-d-up path{fill:var(--good,#0B7A55)}
+.mc-d-dn path{fill:var(--down,#B93C0B)}
+.mc-d-no text,.mc-d-gap text{fill:var(--muted,#5B6776)}
+.mc-key{list-style:none;margin:0 0 4px;padding:0;display:flex;flex-wrap:wrap;gap:4px 18px;font-size:13px;color:var(--muted,#5B6776)}
+.mc-key li{display:flex;align-items:center;gap:7px}
+.mc-key i{flex:none;width:18px;height:3px;border-radius:2px;background:var(--m-total)}
+.mc-key i.mc-k-cash{background:var(--m-cash)}
+.mc-k-tri{flex:none;margin-right:-3px}
+.mc-k-tri:last-of-type{margin-right:0}
+.mc-cross{stroke:var(--ink,#14202B);stroke-width:1;stroke-opacity:.6}
 
 /* salary */
 .mc-b-base{fill:var(--m-save);stroke:none}
@@ -73,6 +84,11 @@
 .mc-legend li{display:flex;align-items:center;gap:10px;min-height:44px;border-top:1px solid var(--line,#E3E8EE)}
 .mc-legend li:first-child{border-top:0}
 .mc-sw{flex:none}
+.mc-mix{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:16px}
+.mc-mix li{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 10px}
+.mc-mix-bar{display:block;flex:0 0 100%}
+.mc-mix-t{fill:var(--m-rest);fill-opacity:.55}
+.mc-mix-v{fill:var(--m-cash)}
 .mc-lg-name{flex:1;min-width:0}
 .mc-lg-val{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .mc-lg-pct{min-width:44px;text-align:right;color:var(--muted,#5B6776);font-variant-numeric:tabular-nums}
