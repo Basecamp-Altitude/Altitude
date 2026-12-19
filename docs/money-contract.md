@@ -1,6 +1,6 @@
 # Money contract
 
-How the Money tab stores and calculates. All figures in this repo are made up. Real figures exist only encrypted, in the private data repo and on the owner's devices.
+How the Wealth area (called money in the code) stores and calculates. All figures in this repo are made up. Real figures exist only encrypted, in the private data repo and on the owner's devices.
 
 Amounts are whole **cents** (integers, at most 1e13 either way). Months are `YYYY-MM`, days `YYYY-MM-DD`. Every field arriving from storage is checked; a bad document is skipped, never guessed at.
 
@@ -54,7 +54,7 @@ Pure functions, no DOM, no storage, no clock (the current month is passed in). W
 clean(raw)                    // -> {data, skipped:[{coll, id, why}]}: checked copies only
 history(data, now)            // -> [{month, recorded, liquid, reserved, property, total, groups:{cash, investments, cpf}, byAccount, note}] oldest first, gaps included with recorded:false and null figures
 change(data, monthA, monthB)  // -> {total, parts:[{key:'liquid'|'reserved'|'property', amount}], costs, other}: parts add up to total; costs = property costs paid in between
-earnings(data, now)           // -> {years:[{year, base, bonusCash, bonusShares, total, partial, changePct|null}], steps:[{from, to, monthly, title, changePct|null}]}
+earnings(data, now)           // -> {years:[{year, base, bonusCash, bonusShares, total, partial, changePct|null, baseChangePct|null, bonusChangePct|null}], steps:[{from, to, monthly, title, changePct|null}]}
 property(data, id, now)       // -> {price, paidCash, paidCpf, paidLoan, toPay, pctPaid, costs, loanBalance, worth, schedule:[payments in date or due order, unknown last]}
 forecast(data, now)           // -> {start, months:[...], low, mid, high: [{liquid, reserved, property, total, byAccount, repayment, interest}], shortfalls:[{case, accountId, month, amount}], issues:[...]}
 shape(series)                 // -> the series as index numbers (first non-zero recorded value = 100), one decimal, nulls kept: the only form in which money may leave the app
@@ -62,7 +62,7 @@ shape(series)                 // -> the series as index numbers (first non-zero 
 
 ## Figures file
 
-`{"altitudeMoney": 1, "data": {...}}`, with `data` as above, loads many records at once (Money, "Load figures from a file"). One invalid record refuses the whole file. Records with the same id are replaced, others stay. The file is plain text, so it never belongs in a repo.
+`{"altitudeMoney": 1, "data": {...}}`, with `data` as above, loads many records at once (Wealth, "Load figures from a file"). One invalid record refuses the whole file. Records with the same id are replaced, others stay. The file is plain text, so it never belongs in a repo.
 
 ## Encrypted storage (money-store.js)
 

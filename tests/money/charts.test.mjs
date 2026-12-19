@@ -46,22 +46,25 @@ test('ticks are round and about four or five', () => {
   }
 });
 
-test('overview: stacking order and sums', () => {
+test('overview: net worth over savings, two lines and one light wash', () => {
   const h = hist(24), r = C.overview({ history: h, width: 820, now: nowOf(24) });
   assert.ok(r.svg.startsWith('<svg'));
-  // blue area is drawn before the gold one, both before the net-worth line
-  const b = r.svg.indexOf('mc-a-save'), g = r.svg.indexOf('mc-a-prop'), n = r.svg.indexOf('mc-l-net');
-  assert.ok(b > 0 && b < g && g < n);
-  // gold's top edge is the net-worth line: same y values
-  const d = (cls) => new RegExp('class="' + cls + '" d="([^"]+)"').exec(r.svg)[1];
-  const netYs = [...d('mc-l-net').matchAll(/[\d.]+ ([\d.]+)/g)].map((m) => m[1]);
-  const goldYs = [...d('mc-a-prop').split(' Z')[0].matchAll(/[\d.]+ ([\d.]+)/g)].map((m) => m[1]).slice(1, netYs.length + 1);
-  assert.deepEqual(goldYs, netYs);
-  // legend carries the latest values that add up
+  const a = r.svg.indexOf('mc-a-net'), s = r.svg.indexOf('mc-l-save'), n = r.svg.indexOf('mc-l-net');
+  assert.ok(a > 0 && a < s && s < n);
+  assert.ok(!r.svg.includes('mc-a-prop') && !r.svg.includes('Today'));
   const last = h[23];
-  assert.ok(r.svg.includes(C.money(last.liquid, { short: true })) && r.svg.includes(C.money(last.total, { short: true })));
+  assert.ok(r.svg.includes('Net worth ' + C.money(last.total, { short: true })) && r.svg.includes('Savings and investments ' + C.money(last.liquid, { short: true })));
   assert.equal(r.months.length, 24);
   assert.ok(r.months.every((m, i) => i === 0 || m.x > r.months[i - 1].x));
+});
+
+test('overview: the month compared with is marked, unless it is missing or the latest', () => {
+  const h = hist(24), at = (o) => C.overview({ history: h, width: 820, now: nowOf(24), ...o }), dot = (r) => /class="mc-dot-cmp" cx="([\d.]+)"/.exec(r.svg);
+  const r = at({ compare: h[10].month });
+  assert.ok(Math.abs(+dot(r)[1] - r.months[10].x) < 0.06);
+  assert.equal((r.svg.match(/mc-dot-last/g) || []).length, 1);
+  for (const compare of [undefined, '', 'x', h[23].month, '1990-01']) assert.equal(dot(at({ compare })), null);
+  assert.equal(dot(at({ compare: h[2].month, range: '1y' })), null);   // outside the range shown
 });
 
 test('overview: gaps break areas and lines', () => {
@@ -70,12 +73,12 @@ test('overview: gaps break areas and lines', () => {
   const r = C.overview({ history: h, width: 820, now: nowOf(12) });
   const lines = r.svg.match(/class="mc-l-net" d="[^"]+"/g);
   assert.equal(lines.length, 2);
-  assert.equal(r.svg.match(/class="mc-a-save" d="/g).length, 2);
-  assert.equal(r.svg.match(/class="mc-a-prop" d="/g).length, 2);
+  assert.equal(r.svg.match(/class="mc-a-net" d="/g).length, 2);
+  assert.equal(r.svg.match(/class="mc-l-save" d="/g).length, 2);
   assert.equal(r.months.length, 12); // the gap is still a month in the readout
 });
 
-test('overview: forecast starts at the last point, halves, band order', () => {
+test('overview: forecast starts at the last point, on the same time scale', () => {
   const h = hist(24), f = fcOf(h), r = C.overview({ history: h, forecast: f, width: 820, now: nowOf(24) });
   const lastX = r.months[23].x;
   const band = /class="mc-band" d="M([\d.]+) ([\d.]+)/.exec(r.svg), mid = /class="mc-mid" d="M([\d.]+) ([\d.]+)/.exec(r.svg);
@@ -84,9 +87,9 @@ test('overview: forecast starts at the last point, halves, band order', () => {
   assert.equal(band[2], mid[2]);
   const netEnd = [...r.svg.match(/class="mc-l-net" d="([^"]+)"/)[1].matchAll(/([\d.]+) ([\d.]+)/g)].pop();
   assert.ok(Math.abs(+netEnd[1] - +band[1]) < 0.06 && Math.abs(+netEnd[2] - +band[2]) < 0.06);
-  // halves
-  const plotL = r.months[0].x, plotR = r.months[r.months.length - 1].x, mid_ = (plotL + plotR) / 2;
-  assert.ok(Math.abs(lastX - mid_) < 1);
+  // a month is as wide after today as before it
+  const step = (r.months[23].x - r.months[0].x) / 23, after = (r.months[59].x - lastX) / 36;
+  assert.ok(Math.abs(step - after) < 0.02, step + ' ' + after);
   assert.ok(r.months.slice(24).every((m) => m.planned) && r.months.slice(0, 24).every((m) => !m.planned));
   // band has low below high
   assert.ok(r.svg.includes('Forecast, low to high'));
@@ -132,12 +135,11 @@ test('overview: markers keep labels apart, or show only the icon', () => {
   assert.equal(outside.markers.length, 0);
 });
 
-test('overview: negative net worth, no stacking below zero', () => {
+test('overview: negative net worth', () => {
   const h = hist(12);
   h[8].total = -3000000; h[9].total = -5000000; h[10].total = -1000000; h[11].total = 2000000;
   const r = C.overview({ history: h, width: 820, now: nowOf(12) });
-  assert.ok(!r.svg.includes('mc-a-save') && !r.svg.includes('mc-a-prop'));
-  assert.ok(r.svg.includes('mc-l-net') && r.svg.includes('mc-l-save') && r.svg.includes('mc-zero'));
+    assert.ok(r.svg.includes('mc-l-net') && r.svg.includes('mc-l-save') && r.svg.includes('mc-zero'));
   assert.ok(r.svg.includes('\u2212$'));
   assert.ok(!bad.test(r.svg));
 });
@@ -185,27 +187,30 @@ const E = (n, o = {}) => {
   return { years, steps };
 };
 
-test('salary: 1 to 45 years, bars, labels, no collisions', () => {
-  for (const n of [1, 2, 5, 12, 45]) for (const w of [320, 390, 820]) {
-    const r = C.salary({ earnings: E(n), width: w });
-    assert.ok(r.svg.startsWith('<svg') && !bad.test(r.svg), n + '/' + w);
+test('salary: 1 to 45 years, bars, percentages, no collisions', () => {
+  for (const n of [1, 2, 5, 12, 45]) for (const w of [280, 320, 390, 820]) {
+    const e = E(n); e.years.forEach((y, k) => { const p = e.years[k - 1]; y.changePct = !p || p.partial || y.partial ? null : 12.3; });
+    const r = C.salary({ earnings: e, width: w }), at = n + '/' + w;
+    assert.ok(r.svg.startsWith('<svg') && !bad.test(r.svg), at);
     assert.equal(r.years.length, n);
-    // bar width cap
-    const bars = [...r.svg.matchAll(/class="mc-seg mc-b-(?:base|cash)[^"]*" (?:x="([\d.]+)" y="[\d.]+" width="([\d.]+)"|d="M([\d.]+) )/g)];
-    bars.forEach((b) => { if (b[2]) assert.ok(+b[2] <= 24.01); });
-    const vals = [...r.svg.matchAll(/class="mc-val mc-halo"[^>]*data-x0="([\d.]+)" data-x1="([\d.]+)"/g)];
-    assert.ok(vals.length <= 3);
-    const lb = [...r.svg.matchAll(/class="mc-role" [^>]*data-row="(\d)" data-x0="([\d.]+)" data-x1="([\d.]+)"/g)].map((m) => [+m[2], +m[3], +m[1]]);
-    for (const row of [0, 1]) { const rr = lb.filter((b) => b[2] === row); for (let i = 1; i < rr.length; i++) assert.ok(rr[i][0] >= rr[i - 1][1] + 2, 'role labels apart ' + n + '/' + w); }
-    lb.forEach((b) => assert.ok(b[1] <= w));
-    const yl = [...r.svg.matchAll(/<text class="mc-ax" x="([\d.]+)" y="[\d.]+" text-anchor="middle">(\d{4})<\/text>/g)].map((m) => +m[1]);
-    for (let i = 1; i < yl.length; i++) assert.ok(yl[i] - yl[i - 1] >= 29 + 10 - 0.1);
-    const ys = [...r.svg.matchAll(/text-anchor="middle">(\d{4})</g)].map((m) => +m[1]);
-    assert.equal(ys[0], r.years[0].year); assert.equal(ys[ys.length - 1], r.years[n - 1].year);
+    assert.equal((r.svg.match(/class="mc-bar/g) || []).length, n);
+    assert.equal((r.svg.match(/aria-pressed="true"/g) || []).length, 1);
+    const val = [...r.svg.matchAll(/data-x0="([\d.]+)" data-x1="([\d.]+)" data-y0="(-?[\d.]+)" data-y1="([\d.]+)"/g)].map((m) => m.slice(1).map(Number));
+    val.forEach((a, i) => { assert.ok(a[0] >= 0 && a[1] <= w + 0.1 && a[2] >= 0, 'inside ' + at); val.slice(i + 1).forEach((b) => assert.ok(a[1] <= b[0] || b[1] <= a[0] || a[3] <= b[2] || b[3] <= a[2], 'apart ' + at)); });
+    const yl = [...r.svg.matchAll(/<text class="mc-ax(?: mc-ax-on)?" pointer-events="none" x="([\d.]+)" y="[\d.]+" text-anchor="middle">(\u2019\d\d|\d{4})</g)].map((m) => [+m[1], m[2].length * 7.2]);
+    assert.ok(yl.length >= 1);
+    for (let i = 1; i < yl.length; i++) assert.ok(yl[i][0] - yl[i - 1][0] >= (yl[i][1] + yl[i - 1][1]) / 2 - 0.1, 'years apart ' + at);
   }
   const r = C.salary({ earnings: E(5), width: 820 });
   assert.ok(r.svg.includes('Part year') && r.svg.includes('mc-b-shares'));
-  assert.ok(r.svg.includes('Monthly base pay'));
+});
+
+test('salary: the chosen year is the pressed one, the change is said and shown', () => {
+  const e = { years: [{ year: 2023, base: 100, changePct: null }, { year: 2024, base: 120, changePct: 20 }, { year: 2025, base: 110, changePct: -8.3 }], steps: [] };
+  const on = (s) => /class="mc-bar mc-sel" data-year="(\d+)"/.exec(C.salary({ earnings: e, width: 820, selected: s }).svg)[1];
+  assert.deepEqual([on(2024), on(undefined), on(1999), on('x')], ['2024', '2025', '2025', '2025']);
+  const svg = C.salary({ earnings: e, width: 820 }).svg;
+  assert.ok(svg.includes('>+20.0%<') && svg.includes('>\u22128.3%<') && svg.includes('up 20%') && svg.includes('down 8.3%'));
 });
 
 test('salary: empty and odd', () => {
@@ -218,13 +223,22 @@ test('salary: empty and odd', () => {
 
 test('property bar', () => {
   const h = C.propertyBar({ paidCash: 10000000, paidCpf: 5000000, setAside: 2500000, loan: 0, price: 100000000 });
-  assert.ok(h.includes('10% \u00b7 $100,000') && h.includes('5% \u00b7 $50,000') && h.includes('Set aside') && h.includes('Still to pay'));
+  assert.ok(h.includes('>$100,000<') && h.includes('>10%<') && h.includes('>$50,000<') && h.includes('>5%<') && h.includes('Set aside') && h.includes('Still to pay'));
   assert.ok(!h.includes('Bank loan'));
   assert.ok(!/ style=/.test(h) && !bad.test(h));
   assert.equal(C.propertyBar({}), '');
   assert.equal(C.propertyBar(null), '');
   assert.ok(!bad.test(C.propertyBar({ paidCash: NaN, paidCpf: -5, setAside: 'x', loan: 5, price: Infinity })));
-  assert.ok(C.propertyBar({ paidCash: 1, price: 1000000000 }).includes('<1%') || C.propertyBar({ paidCash: 1, price: 1000000000 }).includes('&lt;1%'));
+  assert.ok(C.propertyBar({ paidCash: 1, price: 1000000000 }).includes('&lt;1%') || C.propertyBar({ paidCash: 1, price: 1000000000 }).includes('<1%'));
+});
+
+test('what net worth is made of', () => {
+  const h = C.mix({ liquid: 6000000, property: 3000000, reserved: 1000000 });
+  assert.ok(h.includes('mc-pbar') && h.includes('>60%<') && h.includes('>30%<') && h.includes('>10%<') && !bad.test(h));
+  assert.ok(!C.mix({ liquid: 100, property: 0, reserved: 0 }).includes('Property'));
+  const neg = C.mix({ liquid: -100, property: 500, reserved: 0 });   // a part below zero has no share of a whole
+  assert.ok(!neg.includes('mc-pbar') && neg.includes('Property') && !bad.test(neg));
+  for (const x of [undefined, null, {}, { liquid: NaN, property: 'x' }]) assert.ok(!bad.test(C.mix(x)));
 });
 
 test('tables', () => {
@@ -288,18 +302,6 @@ test('shared refuses amounts and anything outside the shape form', () => {
   assert.doesNotThrow(() => C.shared({ kind: 'overview', width: 400, shape: { months: ok.months, net: ok.net } }));
 });
 
-test('salary: the latest role is always named in full, also on a phone', () => {
-  const t = (from, to, title, i) => ({ from, to, title, monthly: 200000 + i * 50000 });
-  const steps = [t('2017-03', '2017-10', 'Contract', 0), t('2017-11', '2019-12', 'Analyst', 1), t('2020-01', '2021-12', 'Associate', 2), t('2022-01', '2023-12', 'Senior Associate', 3), t('2024-01', '2025-12', 'Manager', 4), t('2026-01', null, 'Senior Manager', 5)];
-  const years = Array.from({ length: 10 }, (_, i) => ({ year: 2017 + i, base: 3000000, bonusCash: 0, bonusShares: 0, total: 3000000, partial: i === 0, changePct: null }));
-  for (const w of [280, 330, 600, 900]) {
-    const svg = C.salary({ earnings: { years, steps }, width: w }).svg;
-    assert.match(svg, /<\/title>Senior Manager<\/text>/, 'width ' + w);
-    const lb = [...svg.matchAll(/class="mc-role" [^>]*data-row="(\d)" data-x0="([\d.]+)" data-x1="([\d.]+)"/g)].map((m) => [+m[2], +m[3], +m[1]]);
-    for (const row of [0, 1]) { const rr = lb.filter((b) => b[2] === row); for (let i = 1; i < rr.length; i++) assert.ok(rr[i][0] >= rr[i - 1][1], 'apart at ' + w); }
-    assert.ok(lb.every((b) => b[1] <= w), 'inside at ' + w);
-  }
-});
 
 test('attachReadout: pointer, keys, detach (fake svg)', () => {
   const ls = {}, kids = [];

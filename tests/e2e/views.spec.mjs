@@ -23,7 +23,7 @@ test.describe('tabs and views', () => {
     await expect(page.getByRole('tab', { name: 'Life' })).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('#eyebrow')).toContainText('Life');
     await expect(page.locator('.mk')).toHaveCount(LIFE);
-    await page.getByRole('tab', { name: 'Both' }).click();
+    await page.getByRole('tab', { name: 'All', exact: true }).click();
     await expect(page.locator('#eyebrow')).toHaveText('Career and life together');
     await expect(page.locator('.mk')).toHaveCount(BOTH);
     await page.getByRole('tab', { name: 'Career' }).click();
@@ -38,14 +38,14 @@ test.describe('tabs and views', () => {
 
   test('the last view is remembered after reload', async ({ page }) => {
     await openApp(page);
-    await page.getByRole('tab', { name: 'Both' }).click();
+    await page.getByRole('tab', { name: 'All', exact: true }).click();
     await expect(page.locator('.mk')).toHaveCount(BOTH);
     // Open the plain URL again (no hash), as a returning visitor would.
     await openApp(page);
-    await expect(page.getByRole('tab', { name: 'Both' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tab', { name: 'All', exact: true })).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('.mk')).toHaveCount(BOTH);
     await page.reload();
-    await expect(page.getByRole('tab', { name: 'Both' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tab', { name: 'All', exact: true })).toHaveAttribute('aria-selected', 'true');
   });
 });
 
@@ -80,7 +80,7 @@ test.describe('chart', () => {
     await expect(page.locator('.mk.plan')).toHaveCount(1);
     await expect(page.locator('.mk.plan')).toHaveAttribute('aria-label', /Next role begins.*planned/);
     await expect(page.locator('.mk:not(.plan)')).toHaveCount(CAREER - 1);
-    await page.getByRole('tab', { name: 'Both' }).click();
+    await page.getByRole('tab', { name: 'All', exact: true }).click();
     await expect(page.locator('.mk.plan')).toHaveCount(2);
   });
 });
@@ -110,7 +110,7 @@ test.describe('phone layout', () => {
   test('no horizontal page scroll; the chart scrolls inside its own box', async ({ page }, testInfo) => {
     await openApp(page);
     for (const hash of ['career', 'life', 'both']) {
-      await page.getByRole('tab', { name: hash, exact: false }).first().click();
+      await page.locator('#tab-' + hash).click();
       const ok = await page.evaluate(() => document.scrollingElement.scrollWidth <= window.innerWidth);
       expect(ok, `page overflows horizontally in ${hash}`).toBe(true);
     }

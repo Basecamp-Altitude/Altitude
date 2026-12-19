@@ -1,4 +1,4 @@
-/* Altitude Money tab: everything the tab shows and does (window.AltitudeMoneyUI).
+/* Altitude Wealth tab: everything the tab shows and does (window.AltitudeMoneyUI).
  *
  * The figures come from window.AltitudeCalc (money-calc.js), the drawings from window.AltitudeMoneyCharts, the encrypted
  * records from window.AltitudeMoney (money-store.js). This file holds no calculation of its own and no figure outside memory:
@@ -15,14 +15,14 @@ const MONTH_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'Jul
 const MAXC = 1e13;
 const RULE = 'Use at least 10 characters. A few unrelated words work well.';
 const WARN = 'If you forget this passphrase, nobody can recover your figures. Keep a copy somewhere safe.';
-const CANNOT_SYNC = 'Altitude must sync before Money can be set up. Check your connection and try again.';
+const CANNOT_SYNC = 'Altitude must sync before Wealth can be set up. Check your connection and try again.';
 const WRONG = 'That passphrase is not correct. Try again.';
 const OTHER_KEY = 'Some figures were saved with a different passphrase. Enter it to bring them together.';
 const SUBS = [['overview', 'Overview'], ['property', 'Property'], ['salary', 'Salary'], ['plan', 'Plan']];
 
 let H = null;
 const M = {
-  money: null, phase: 'idle', sub: 'overview', range: 'all', data: null, hist: [], fc: null, status: null, skipped: 0, fail: false, saved: false,
+  money: null, phase: 'idle', sub: 'overview', range: 'all', cmp: 'year', year: null, showFc: false, data: null, hist: [], fc: null, status: null, skipped: 0, fail: false, saved: false,
   now: '', busy: false, msg: '', table: {}, detach: null, lastKey: '', hiddenMem: false, unsub: null, readout: null, drawn: 0
 };
 const h = (...a) => H.h(...a);
@@ -249,7 +249,7 @@ async function guarded(st, btns, fn) {
   st.busy = true; btns.forEach(b => { b.disabled = true; }); st.set('Saving…', true);
   let ok = false;
   try { ok = await fn(); st.busy = false; }
-  catch (e) { st.busy = false; st.set(e && e.code === 'locked' ? 'Money is locked. Unlock it and try again.' : 'Could not save. Try again.'); }
+  catch (e) { st.busy = false; st.set(e && e.code === 'locked' ? 'Wealth is locked. Unlock it and try again.' : 'Could not save. Try again.'); }
   if (!ok || !sh.open) { btns.forEach(b => { b.disabled = false; }); if (ok) st.set(''); }
   else btns.forEach(b => { b.disabled = false; });
   return ok;
@@ -315,7 +315,7 @@ function render(active) {
   if (!root) return;
   if (!active) { root.hidden = true; if (M.detach) { M.detach(); M.detach = null; } return; }
   if (M.phase === 'idle') ensureOpen();
-  root.hidden = false; root.setAttribute('aria-label', 'Money');
+  root.hidden = false; root.setAttribute('aria-label', 'Wealth');
   const st = M.phase === 'ready' ? M.money.status() : { state: M.phase, foreign: 0 };
   const key = [M.phase, st.state, M.busy, M.msg].join('|');
   head(true);
@@ -323,13 +323,13 @@ function render(active) {
   M.lastKey = key;
   if (M.detach) { M.detach(); M.detach = null; }
   let nodes;
-  if (M.phase === 'idle' || M.phase === 'loading') nodes = [card(h('p', { class: 'muted' }, 'Opening Money\u2026'))];
-  else if (M.phase === 'unsupported') nodes = [card(h('h2', null, 'Money is not available here'), h('p', null, 'This browser cannot encrypt your figures, so Money cannot be used in it.'))];
-  else if (M.phase === 'error') nodes = [card(h('h2', null, 'Money could not be opened'), h('p', null, 'Reload the page to try again.'))];
+  if (M.phase === 'idle' || M.phase === 'loading') nodes = [card(h('p', { class: 'muted' }, 'Opening Wealth\u2026'))];
+  else if (M.phase === 'unsupported') nodes = [card(h('h2', null, 'Wealth is not available here'), h('p', null, 'This browser cannot encrypt your figures, so Wealth cannot be used in it.'))];
+  else if (M.phase === 'error') nodes = [card(h('h2', null, 'Wealth could not be opened'), h('p', null, 'Reload the page to try again.'))];
   else if (st.state === 'none') nodes = [setupCard()];
   else if (st.state === 'locked') nodes = [unlockCard()];
   else nodes = appScreen();
-  root.replaceChildren(...nodes);
+  root.replaceChildren(h('h1', { class: 'sr-only' }, 'Wealth'), ...nodes);
   head(true);
   drawCharts();
 }
@@ -354,7 +354,7 @@ async function doSetup(p1, p2) {
   try { await M.money.create(a); }
   catch (e) {
     M.msg = e && e.code === 'sync_first' ? CANNOT_SYNC : e && e.code === 'weak' ? RULE
-      : e && e.code === 'exists' ? 'Money was already set up on another device. Enter its passphrase to unlock it.' : 'Could not set up Money. Try again.';
+      : e && e.code === 'exists' ? 'Wealth was already set up on another device. Enter its passphrase to unlock it.' : 'Could not set up Wealth. Try again.';
   }
   a = b = ''; M.busy = false; refreshData(); render(true);
 }
@@ -364,7 +364,7 @@ function unlockCard() {
   const btn = h('button', { type: 'submit', class: 'btn primary' }, M.busy ? 'Unlocking\u2026' : 'Unlock');
   btn.disabled = M.busy;
   return card(
-    h('h2', { class: 'mo-h' }, 'Money is locked on this device'),
+    h('h2', { class: 'mo-h' }, 'Wealth is locked on this device'),
     h('p', null, 'Enter your passphrase. You only need to do this once on each device.'),
     formEl([p.el, msg, actions(btn, sp(), h('button', { type: 'button', class: 'btn small', onclick: () => openErase() }, 'Forgot your passphrase?'))], () => doUnlock(p)));
 }
@@ -378,7 +378,7 @@ async function doUnlock(p) {
   pass = ''; M.busy = false; refreshData(); render(true);
 }
 
-/* ---------- notices on an open Money ---------- */
+/* ---------- notices on an open Wealth ---------- */
 function copyLabel(c) {
   const id = c.path.split('/')[1], d = c.data || {};
   if (c.path.indexOf('months/') === 0) return monthLabel(id);
@@ -404,91 +404,125 @@ function notices() {
   return out;
 }
 
-/* ---------- open Money ---------- */
+/* ---------- open Wealth ---------- */
 function appScreen() {
   const nodes = notices();
-  const tabs = h('div', { class: 'mo-sub', role: 'tablist', 'aria-label': 'Money sections' }, SUBS.map(([k, label]) =>
-    h('button', { type: 'button', role: 'tab', class: 'mo-subtab', id: 'mo-tab-' + k, 'aria-selected': String(M.sub === k), 'aria-controls': 'moPanel', tabindex: M.sub === k ? '0' : '-1',
+  const tabs = h('div', { class: 'tabs mo-sub', role: 'tablist', 'aria-label': 'Wealth sections' }, SUBS.map(([k, label]) =>
+    h('button', { type: 'button', role: 'tab', class: 'tab mo-subtab', id: 'mo-tab-' + k, 'aria-selected': String(M.sub === k), 'aria-controls': 'moPanel', tabindex: M.sub === k ? '0' : '-1',
       onclick: () => { M.sub = k; render(true); const t = $('mo-tab-' + k); if (t) t.focus(); } }, label)));
   tabs.addEventListener('keydown', ev => {
     if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
     const ks = SUBS.map(x => x[0]), i = ks.indexOf(M.sub), k = ks[(i + (ev.key === 'ArrowRight' ? 1 : ks.length - 1)) % ks.length];
     ev.preventDefault(); M.sub = k; render(true); $('mo-tab-' + k).focus();
   });
-  nodes.push(tabs);
+  nodes.push(h('div', { class: 'subbar' }, tabs, mainAction()));
   const body = M.data ? (M.sub === 'property' ? viewProperty() : M.sub === 'salary' ? viewSalary() : M.sub === 'plan' ? viewPlan() : viewOverview()) : h('p', { class: 'muted' }, 'Nothing to show yet.');
   nodes.push(h('div', { id: 'moPanel', role: 'tabpanel', 'aria-labelledby': 'mo-tab-' + M.sub, class: 'mo-panel' }, body));
-  nodes.push(h('div', { class: 'sheet-actions mo-foot' }, btn('Load figures from a file', () => openImport()), btn('Lock and security', () => openSecurity())));
+  if (M.sub === 'overview') nodes.push(h('div', { class: 'sheet-actions mo-foot' }, btn('Load figures from a file', () => openImport(), 'quiet'), btn('Lock and security', () => openSecurity(), 'quiet')));
   return nodes;
 }
+/* One main action for each section. An empty section shows its own buttons instead. */
+function mainAction() {
+  if (!M.data) return null;
+  if (M.sub === 'overview') return lastRec() ? btn('Update balances', () => openMonthForm(), 'primary') : null;
+  if (M.sub === 'property') { const p = theProperty(); return p ? btn('Add payment', () => openPaymentForm({ propertyId: p.id }), 'primary') : null; }
+  if (M.sub === 'salary') return M.data.salary.length || M.data.bonuses.length ? btn(M.data.salary.length ? 'Add raise' : 'Add pay', () => openSalaryForm(), 'primary') : null;
+  return btn('Add to plan', () => openPlanForm({ dir: 'in' }), 'primary');
+}
+const secHead = (title, ...right) => h('div', { class: 'mo-chart-head' }, h('h2', { class: 'mo-h2' }, title), ...right);
+/* A change: arrow, words for screen readers, text. d decides the direction; tone 'plain' leaves out the colours. */
+function chip(d, text, tone) {
+  return h('span', { class: 'mo-chip ' + (d > 0 ? 'up' : d < 0 ? 'dn' : 'no') + (tone ? ' ' + tone : '') }, d ? icon(d > 0 ? 'tri-up' : 'tri-down', 12) : null, d ? h('span', { class: 'sr-only' }, d > 0 ? 'Up ' : 'Down ') : null, text);
+}
+const signed = p => (p > 0 ? '+' : p < 0 ? '\u2212' : '') + Math.abs(p).toFixed(1) + '%';
+const pctChip = (p, none) => p == null ? chip(0, none) : p === 0 ? chip(0, 'No change') : chip(p, signed(p));
 function stat(label, value, cls) { return h('div', { class: 'mo-stat' + (cls ? ' ' + cls : '') }, h('span', { class: 'mo-stat-l' }, label), h('span', { class: 'mo-stat-v' }, value)); }
-function headline(kicker, value, sentence) {
-  return h('div', { class: 'mo-head' }, h('p', { class: 'mo-kicker' }, kicker), h('p', { class: 'mo-big' }, value), sentence ? h('p', { class: 'mo-sentence' }, sentence) : null);
+function headline(kicker, value, ...under) {
+  return h('div', { class: 'mo-head' }, h('p', { class: 'mo-kicker' }, kicker), h('p', { class: 'mo-big' }, value), under.length ? h('div', { class: 'mo-change' }, ...under) : null);
 }
 function emptyState(text, ...btns) { return card(h('div', { class: 'mo-empty' }, h('p', null, text), h('div', { class: 'sheet-actions' }, ...btns))); }
 const btn = (label, fn, cls) => h('button', { type: 'button', class: 'btn ' + (cls || ''), onclick: fn }, label);
 function tableToggle(kind, makeHtml) {
   const on = !!M.table[kind], host = h('div', { class: 'mo-table' });
   if (on) host.innerHTML = makeHtml();
-  const b = h('button', { type: 'button', class: 'btn small', 'aria-expanded': String(on), onclick: () => { M.table[kind] = !on; render(true); } }, on ? 'Hide table' : 'Show as table');
+  const b = h('button', { type: 'button', class: 'btn small quiet', 'aria-expanded': String(on), onclick: () => { M.table[kind] = !on; render(true); } }, on ? 'Hide table' : 'Show as table');
   return h('div', { class: 'mo-tablewrap' }, b, host);
 }
 
 /* Overview */
-function sinceSentence(last, prev) {
-  if (!prev) return '';
-  const ch = calc().change(M.data, prev.month, last.month); if (!ch) return '';
-  const when = MONTH_FULL[+prev.month.slice(5, 7) - 1] + (prev.month.slice(0, 4) !== last.month.slice(0, 4) ? ' ' + prev.month.slice(0, 4) : '');
-  let s = ch.total > 0 ? 'Up ' + usd(ch.total) + ' since ' + when : ch.total < 0 ? 'Down ' + usd(-ch.total) + ' since ' + when : 'No change since ' + when;
-  const part = k => (ch.parts.find(p => p.key === k) || { amount: 0 }).amount;
-  if (part('property') > 0 && part('liquid') < 0) s += '. ' + usd(part('property')) + ' moved into property';
-  if (ch.costs > 0 && ch.total <= 0) s += '. ' + usd(ch.costs) + ' went on property costs';
-  return s + '.';
+const COMPARE = [['prev', 'Last month'], ['year', 'This year'], ['start', 'Since start']];
+/* The earlier recorded month a choice stands for. "This year" starts from the last month recorded before the year began. */
+function compareWith(key, last) {
+  const l = recorded(), i = l.findIndex(r => r.month === last.month), before = l.slice(0, Math.max(0, i));
+  if (!before.length) return null;
+  if (key === 'prev') return before[before.length - 1];
+  if (key === 'start') return before[0];
+  if (key === 'year') { const y = last.month.slice(0, 4), old = before.filter(r => r.month.slice(0, 4) < y); return old.length ? old[old.length - 1] : before[0]; }
+  return before.find(r => r.month === key) || null;
+}
+function changeNote(ch) {
+  const moved = (ch.parts.find(p => p.key === 'property') || { amount: 0 }).amount, liquid = (ch.parts.find(p => p.key === 'liquid') || { amount: 0 }).amount, out = [];
+  if (moved > 0 && liquid < 0) out.push(usd(moved) + ' moved into property.');
+  if (ch.costs > 0) out.push(usd(ch.costs) + ' was spent on property costs.');
+  return out.join(' ');
+}
+function compareControl(last) {
+  const earlier = recorded().filter(r => r.month < last.month).reverse(), other = !COMPARE.some(c => c[0] === M.cmp);
+  const sel = h('select', { class: 'mo-cmp-sel' + (other ? ' on' : ''), 'aria-label': 'Compare with another month' }, h('option', { value: '' }, window.innerWidth < 560 ? 'Pick' : 'Pick month'), earlier.map(r => h('option', { value: r.month }, monthLabel(r.month))));
+  sel.value = other ? M.cmp : '';
+  sel.addEventListener('change', () => { M.cmp = sel.value || 'year'; render(true); const s = document.querySelector('.mo-cmp-sel'); if (s) s.focus(); });
+  return h('div', { class: 'tabs mo-cmp', role: 'group', 'aria-label': 'Compare with' }, COMPARE.map(([k, l]) =>
+    h('button', { type: 'button', class: 'tab', 'data-cmp': k, 'aria-pressed': String(M.cmp === k), onclick: () => { M.cmp = k; render(true); const b = document.querySelector('[data-cmp="' + k + '"]'); if (b) b.focus(); } }, l)), sel);
 }
 function viewOverview() {
   const last = lastRec(), out = h('div', { class: 'mo-view' });
   if (!last) {
-    out.append(emptyState('Add your first month to see your net worth.', btn('Add accounts', () => openAccountsList()), btn('Update month', () => openMonthForm(), 'primary')));
+    out.append(emptyState('Add your first month to see your net worth.', btn('Update balances', () => openMonthForm(), 'primary'), btn('Add accounts', () => openAccountsList())));
     return out;
   }
-  const prev = prevOf(last);
+  let base = compareWith(M.cmp, last);
+  if (!base && prevOf(last)) { M.cmp = 'prev'; base = prevOf(last); }   // the chosen month was deleted
+  const ch = base ? calc().change(M.data, base.month, last.month) : null, note = ch ? changeNote(ch) : '';
+  const pct = ch && base.total > 0 ? ch.total / base.total * 100 : null;
+  const gaps = M.hist.filter(r => !r.recorded).length, hasFc = !!(M.fc && M.fc.months.length), show = hasFc && M.showFc;
+  const ranges = recorded().length > 24 ? h('div', { class: 'mo-ranges', role: 'group', 'aria-label': 'Time range' }, [['1y', '1 year'], ['5y', '5 years'], ['all', 'All']].map(([k, l]) =>
+    h('button', { type: 'button', class: 'btn small', 'aria-pressed': String(M.range === k), onclick: () => { M.range = k; render(true); } }, l))) : null;
+  const fcBtn = hasFc ? btn(show ? 'Hide forecast' : 'Show forecast', () => { M.showFc = !show; render(true); const b = $('moFc'); if (b) b.focus(); }, 'small quiet') : null;
+  if (fcBtn) fcBtn.id = 'moFc';
   out.append(card(
-    headline('Net worth \u00b7 ' + monthLabel(last.month), usd(last.total), sinceSentence(last, prev)),
-    h('div', { class: 'mo-stats' }, stat('Savings and investments', usd(last.liquid)), stat('Property', usd(last.property)), last.reserved ? stat('Set aside', usd(last.reserved)) : null),
-    M.hist.some(r => !r.recorded) ? h('p', { class: 'sec-note' }, plural(M.hist.filter(r => !r.recorded).length, 'month has', 'months have') + ' no figures. They show as gaps in the chart.') : null));
-  const ranges = h('div', { class: 'mo-ranges', role: 'group', 'aria-label': 'Time range' }, [['1y', '1 year'], ['5y', '5 years'], ['all', 'All']].map(([k, l]) =>
-    h('button', { type: 'button', class: 'btn small', 'aria-pressed': String(M.range === k), onclick: () => { M.range = k; render(true); } }, l)));
-  const readout = h('div', { class: 'mo-readout', id: 'moReadout' }, h('p', { class: 'muted' }, 'Point at or touch the chart to see exact figures.'));
-  out.append(card(h('div', { class: 'mo-chart-head' }, h('h2', { class: 'mo-h2' }, 'Net worth over time'), ranges), h('div', { class: 'mo-chart', id: 'moChart' }), readout,
-    M.fc && M.fc.months.length ? h('p', { class: 'sec-note' }, 'An estimate based on your plan and growth rates. Actual results will differ.') : null,
-    tableToggle('overview', () => mc().table({ kind: 'overview', history: M.hist, forecast: M.fc, range: M.range, now: M.now }))));
-  out.append(accountsBlock(last, prev), monthsBlock());
-  out.append(h('div', { class: 'sheet-actions mo-foot' }, btn('Accounts', () => openAccountsList())));
+    headline('Net worth, ' + monthLong(last.month), usd(last.total),
+      ch ? chip(ch.total, ch.total === 0 ? 'No change' : usd(Math.abs(ch.total)) + (pct == null ? '' : ' (' + signed(pct) + ')')) : null, ch ? h('span', { class: 'mo-vs' }, 'compared with ' + monthLabel(base.month)) : null),
+    note ? h('p', { class: 'sec-note' }, note) : null,
+    h('div', { class: 'mo-chart-head' }, base ? compareControl(last) : null, ranges, fcBtn),
+    h('div', { class: 'mo-chart', id: 'moChart' }), h('div', { class: 'mo-readout', id: 'moReadout' }, h('p', { class: 'muted' }, HINT)),
+    show ? h('p', { class: 'sec-note' }, 'An estimate based on your plan and growth rates. Actual results will differ.') : null,
+    gaps ? h('p', { class: 'sec-note' }, plural(gaps, 'month has', 'months have') + ' no figures. They show as gaps in the chart.') : null,
+    tableToggle('overview', () => mc().table({ kind: 'overview', history: M.hist, forecast: show ? M.fc : null, range: M.range, now: M.now }))));
+  const mixBox = h('div', { class: 'mo-bar' }); mixBox.innerHTML = mc().mix(last);
+  out.append(h('div', { class: 'mo-two' }, h('div', { class: 'mo-col' }, card(secHead('What it is made of'), mixBox), monthsBlock()), accountsBlock(last, base)));
   return out;
 }
-function accountsBlock(last, prev) {
-  const sec = card(h('h2', { class: 'mo-h2' }, 'Accounts'));
+function accountsBlock(last, base) {
+  const sec = card(secHead('Accounts', btn('Manage', () => openAccountsList(), 'small quiet')));
   GROUPS.forEach(([g, label]) => {
     const list = M.data.accounts.filter(a => a.group === g && isOpenIn(a, last.month) && last.byAccount && Object.prototype.hasOwnProperty.call(last.byAccount, a.id)).sort(byOrder);
     if (!list.length) return;
     const total = g === 'reserved' ? last.reserved : last.groups[g];
-    sec.append(h('div', { class: 'mo-group' }, h('div', { class: 'mo-group-h' }, h('h3', null, label), h('span', { class: 'mo-num' }, usd(total))),
+    sec.append(h('div', { class: 'mo-group' }, h('div', { class: 'mo-group-h' }, h('h3', null, label), list.length > 1 ? h('span', null, usd(total)) : null),
       h('ul', { class: 'mo-list' }, list.map(a => {
-        const now = last.byAccount[a.id], was = prev && prev.byAccount ? prev.byAccount[a.id] : null;
-        const d = was == null ? null : now - was;
+        const now = last.byAccount[a.id], was = base && base.byAccount ? base.byAccount[a.id] : null, d = was == null ? null : now - was;
         return h('li', null, h('span', { class: 'mo-li-name' }, a.name), h('span', { class: 'mo-num' }, usd(now)),
-          d == null ? h('span', { class: 'mo-chg muted' }, 'New') : h('span', { class: 'mo-chg' + (d === 0 ? ' muted' : '') }, d === 0 ? 'No change' : (d > 0 ? 'Up ' : 'Down ') + usd(Math.abs(d))));
+          h('span', { class: 'mo-chg' }, d == null ? chip(0, base ? 'New' : '', 'plain') : d === 0 ? chip(0, 'No change', 'plain') : chip(d, usd(Math.abs(d)), 'plain')));
       }))));
   });
-  if (M.data.accounts.some(a => a.group === 'reserved' && isOpenIn(a, last.month))) sec.append(h('p', { class: 'sec-note' }, 'Set aside: Reserved for a payment that has not been made. Counted in your net worth, not in savings.'));
+  if (base) sec.append(h('p', { class: 'sec-note' }, 'Changes are compared with ' + monthLabel(base.month) + '.'));
   return sec;
 }
 function monthsBlock() {
-  const list = recorded().slice().reverse(), many = list.length > 6 && !M.allMonths, shown = many ? list.slice(0, 6) : list;
-  return card(h('h2', { class: 'mo-h2' }, 'Recorded months'),
+  const list = recorded().slice().reverse(), many = list.length > 4 && !M.allMonths, shown = many ? list.slice(0, 4) : list;
+  return card(secHead('Monthly history', list.length > 4 ? btn(many ? 'Show all ' + list.length : 'Show fewer', () => { M.allMonths = many; render(true); }, 'small quiet') : null),
     h('ul', { class: 'mo-list' }, shown.map(r => h('li', null, h('span', { class: 'mo-li-name' }, monthLabel(r.month), r.note ? h('span', { class: 'muted mo-sub-t' }, r.note) : null),
-      h('span', { class: 'mo-num' }, usd(r.total)), h('button', { type: 'button', class: 'btn small', 'aria-label': 'Edit ' + monthLabel(r.month), onclick: () => openMonthForm({ month: r.month }) }, 'Edit')))),
-    many ? btn('Show all ' + list.length + ' months', () => { M.allMonths = true; render(true); }, 'small') : null);
+      h('span', { class: 'mo-num' }, usd(r.total)), h('button', { type: 'button', class: 'btn small quiet', 'aria-label': 'Edit ' + monthLabel(r.month), onclick: () => openMonthForm({ month: r.month }) }, 'Edit')))));
 }
 function markers() {
   const out = [];
@@ -496,7 +530,7 @@ function markers() {
     if (e.track === 'career' && (e.type === 'promotion' || e.type === 'role') && /^\d{4}-\d{2}$/.test(e.date)) out.push({ id: 'm:' + e.id, month: e.date, icon: e.type === 'promotion' ? 'up' : 'swap', label: e.title, kind: 'career' });
   });
   M.data.properties.forEach(p => {
-    if (p.bookedOn) out.push({ id: 'p:' + p.id + ':booked', month: p.bookedOn.slice(0, 7), icon: 'home', label: 'Property booked', kind: 'property' });
+    if (p.bookedOn) out.push({ id: 'p:' + p.id + ':booked', month: p.bookedOn.slice(0, 7), icon: 'home', label: 'Home booked', kind: 'property' });
     const k = p.keysOn ? p.keysOn.slice(0, 7) : p.keysExpected;
     if (k) out.push({ id: 'p:' + p.id + ':keys', month: k, icon: 'home', label: p.keysOn ? 'Keys received' : 'Keys expected', kind: 'property' });
   });
@@ -530,62 +564,61 @@ function viewProperty() {
   const bar = { paidCash: r.paidCash, paidCpf: r.paidCpf, setAside: last ? last.reserved : 0, loan: r.paidLoan, price: r.price };
   const barBox = h('div', { class: 'mo-bar' }); barBox.innerHTML = mc().propertyBar(bar);
   out.append(card(
-    headline(p.name || 'Property', r.pctPaid + '% paid', usd(paid) + ' of ' + usd(r.price)),
+    headline(p.name || 'Property', r.pctPaid + '% paid', h('span', { class: 'mo-vs' }, usd(paid) + ' of ' + usd(r.price))),
     barBox,
     tableToggle('property', () => mc().table(Object.assign({ kind: 'property' }, bar))),
-    h('div', { class: 'mo-stats' }, stat('Counted in net worth', usd(r.worth)), r.loanBalance ? stat('Bank loan balance', usd(r.loanBalance)) : null),
+    r.worth === paid && !r.loanBalance ? null : h('div', { class: 'mo-stats' }, stat('Counted in net worth', usd(r.worth)), r.loanBalance ? stat('Bank loan balance', usd(r.loanBalance)) : null),
     h('dl', { class: 'mo-facts' }, p.bookedOn ? factRow('Booked', dayLabel(p.bookedOn)) : null,
       p.keysOn ? factRow('Keys received', dayLabel(p.keysOn)) : p.keysExpected ? factRow('Keys expected', monthLong(p.keysExpected)) : null),
-    h('div', { class: 'sheet-actions' }, btn('Edit property', () => openPropertyForm(p.id)), btn('Market estimates', () => openSeriesForm(p.id, 'values')), btn('Loan balances', () => openSeriesForm(p.id, 'loanBalances')))));
+    h('div', { class: 'sheet-actions' }, btn('Edit property', () => openPropertyForm(p.id), 'small'), btn('Market estimates', () => openSeriesForm(p.id, 'values'), 'small'), btn('Loan balances', () => openSeriesForm(p.id, 'loanBalances'), 'small'))));
   const steps = r.schedule.filter(x => x.kind !== 'cost'), costs = r.schedule.filter(x => x.kind === 'cost');
   const nextPay = (steps.find(x => !x.paid) || {}).id;
-  out.append(card(h('div', { class: 'mo-chart-head' }, h('h2', { class: 'mo-h2' }, 'Payments'), btn('Add a payment', () => openPaymentForm({ propertyId: p.id }), 'small primary')),
+  out.append(card(secHead('Payments'),
     steps.length ? h('ol', { class: 'mo-steps' }, steps.map(x => stepRow(x, x.paid ? 'done' : x.id === nextPay ? 'next' : 'later'))) : h('p', { class: 'muted' }, 'No payments yet. Add the ones you have made and the ones you expect.')));
   if (r.issues.length) out.append(h('div', { class: 'banner mo-note' }, h('p', null, plural(r.issues.length, 'payment is', 'payments are') + ' marked as paid without a date, so ' + (r.issues.length === 1 ? 'it is' : 'they are') + ' not counted yet. Open it and add the date.')));
-  if (costs.length) out.append(card(h('h2', { class: 'mo-h2' }, 'Costs'), h('p', { class: 'sec-note' }, 'Already spent. Not counted in net worth.'),
+  if (costs.length) out.append(card(secHead('Costs', h('span', { class: 'mo-num' }, usd(costs.filter(x => x.paid).reduce((a, x) => a + x.amount, 0)))), h('p', { class: 'sec-note' }, 'Already spent. Not counted in net worth.'),
     h('ol', { class: 'mo-steps' }, costs.map(x => stepRow(x, x.paid ? 'done' : 'later')))));
   return out;
 }
 const factRow = (a, b) => h('div', null, h('dt', null, a), h('dd', null, b));
-const SRC = { cash: 'Cash', cpf: 'CPF', loan: 'Bank loan' };
+const SRC = { cash: 'cash', cpf: 'CPF', loan: 'bank loan' };
 function stepRow(x, kind) {
   const when = x.paid ? (x.date ? dayLabel(x.date) : 'Date to be confirmed') : x.due ? 'Expected ' + monthLong(x.due) : 'Date to be confirmed';
   const state = kind === 'done' ? 'Paid' : kind === 'next' ? 'Next' : 'Later';
-  return h('li', { class: 'mo-step ' + kind }, h('span', { class: 'mo-step-ic', role: 'img', 'aria-label': state }, icon(kind === 'done' ? 'check' : kind === 'next' ? 'clock' : 'dot', 18)),
-    h('span', { class: 'mo-step-t' }, h('span', { class: 'mo-step-n' }, x.label || (x.kind === 'cost' ? 'Cost' : 'Payment')), h('span', { class: 'muted' }, when + ' \u00b7 ' + (SRC[x.source] || ''))),
-    h('span', { class: 'mo-num' }, usd(x.amount)),
-    h('button', { type: 'button', class: 'btn small', 'aria-label': 'Edit ' + (x.label || 'payment'), onclick: () => openPaymentForm({ id: x.id }) }, 'Edit'));
+  return h('li', { class: 'mo-step ' + kind }, h('span', { class: 'mo-step-t' }, h('span', { class: 'mo-step-n' }, x.label || (x.kind === 'cost' ? 'Cost' : 'Payment')), h('span', { class: 'muted' }, when + ', ' + (SRC[x.source] || ''))),
+    h('span', { class: 'mo-num' }, usd(x.amount)), h('span', { class: 'mo-step-c' }, h('span', { class: 'mo-chip ' + (kind === 'done' ? 'up' : kind === 'next' ? 'next' : 'no') }, state)),
+    h('button', { type: 'button', class: 'btn small quiet', 'aria-label': 'Edit ' + (x.label || 'payment'), onclick: () => openPaymentForm({ id: x.id }) }, 'Edit'));
 }
 
 /* Salary */
 function viewSalary() {
   const out = h('div', { class: 'mo-view' }), e = calc().earnings(M.data, M.now), ys = e.years;
   if (!ys.length) {
-    out.append(emptyState('Add your pay to see how it has grown.', btn('Add a pay record', () => openSalaryForm(), 'primary'), btn('Add a bonus', () => openBonusForm())));
+    out.append(emptyState('Add your pay to see how it has grown.', btn('Add pay', () => openSalaryForm(), 'primary'), btn('Add bonus', () => openBonusForm())));
     return out;
   }
-  const y = ys[ys.length - 1];
-  const sentence = y.partial ? 'So far in ' + y.year : y.changePct != null ? (y.changePct === 0 ? 'No change from ' : (y.changePct > 0 ? 'Up ' : 'Down ') + Math.abs(y.changePct) + '% from ') + (y.year - 1) : '';
-  out.append(card(headline('Earned in ' + y.year, usd(y.total), sentence),
-    h('div', { class: 'mo-chart', id: 'moChart' }), h('div', { class: 'mo-readout', id: 'moReadout' }, h('p', { class: 'muted' }, HINT)),
-    ys.some(x => x.partial) ? h('p', { class: 'sec-note' }, 'Part year: the year is not finished, or your first record starts after January.') : null,
+  const y = ys.find(x => x.year === M.year) || ys[ys.length - 1], bonus = y.bonusCash + y.bonusShares, ongoing = y.partial && y.year === +M.now.slice(0, 4);
+  const before = ys.find(x => x.year === y.year - 1), none = y.partial ? (ongoing ? 'So far this year' : 'Part year') : before && before.partial ? 'First full year' : 'First year';
+  const tile = (label, value, p, word) => h('div', { class: 'mo-tile' }, h('span', { class: 'mo-stat-l' }, label), h('span', { class: 'mo-stat-v' }, usd(value)), value || p != null ? pctChip(p, word) : null);
+  out.append(card(headline('Total pay, ' + y.year, usd(y.total), pctChip(y.changePct, none), y.changePct == null ? null : h('span', { class: 'mo-vs' }, 'compared with ' + (y.year - 1))),
+    h('div', { class: 'mo-tiles' }, tile('Base pay', y.base, y.baseChangePct, none), tile(y.bonusShares ? 'Bonus, cash and shares' : 'Bonus', bonus, y.bonusChangePct, y.changePct != null ? 'First bonus' : none)),
+    h('div', { class: 'mo-chart', id: 'moChart' }),
+    h('p', { class: 'sec-note' }, 'Select a year to compare it with the year before. The percentage above each bar is the change in total pay.' + (ys.some(x => x.partial) ? ' Part year: not all twelve months are included.' : '')),
     tableToggle('salary', () => mc().table({ kind: 'salary', earnings: e }))));
-  const sal = M.data.salary.slice().sort((a, b) => a.from < b.from ? 1 : -1), bon = M.data.bonuses.slice().sort((a, b) => a.paidOn < b.paidOn ? 1 : -1);
-  out.append(card(h('div', { class: 'mo-chart-head' }, h('h2', { class: 'mo-h2' }, 'Pay records'), btn('Add a pay record', () => openSalaryForm(), 'small primary')),
-    h('ul', { class: 'mo-list' }, sal.map(s => h('li', null, h('span', { class: 'mo-li-name' }, monthLabel(s.from) + ' \u00b7 ' + (s.title || 'Pay'), h('span', { class: 'muted mo-sub-t' }, 'Per month')), h('span', { class: 'mo-num' }, usd(s.monthly)),
-      h('button', { type: 'button', class: 'btn small', 'aria-label': 'Edit pay from ' + monthLabel(s.from), onclick: () => openSalaryForm(s.id) }, 'Edit'))))));
-  out.append(card(h('div', { class: 'mo-chart-head' }, h('h2', { class: 'mo-h2' }, 'Bonuses'), btn('Add a bonus', () => openBonusForm(), 'small primary')),
-    bon.length ? h('ul', { class: 'mo-list' }, bon.map(b => h('li', null, h('span', { class: 'mo-li-name' }, monthLabel(b.paidOn) + ' \u00b7 ' + (b.kind === 'shares' ? 'Shares' : 'Cash')), h('span', { class: 'mo-num' }, usd(b.amount)),
-      h('button', { type: 'button', class: 'btn small', 'aria-label': 'Edit bonus from ' + monthLabel(b.paidOn), onclick: () => openBonusForm(b.id) }, 'Edit')))) : h('p', { class: 'muted' }, 'No bonuses added.')));
+  const steps = e.steps.slice().reverse(), top = steps.reduce((a, s) => Math.max(a, s.monthly), 0);
+  if (steps.length) out.append(card(secHead('Monthly base pay', h('span', { class: 'sec-note' }, 'Select a row to edit it.')),
+    h('ul', { class: 'mo-pays' }, steps.map((s, i) => {
+      const bar = h('span', { class: 'mo-pay-bar' + (i ? '' : ' now') }); bar.style.width = (top ? s.monthly / top * 100 : 0).toFixed(1) + '%';
+      const rec = M.data.salary.filter(x => x.from === s.from).pop();
+      return h('li', null, h('button', { type: 'button', class: 'mo-pay', 'aria-label': 'Edit pay from ' + monthLabel(s.from) + ': ' + (s.title || 'Pay') + ', ' + usd(s.monthly) + ' a month' + (s.changePct ? ', ' + (s.changePct > 0 ? 'up ' : 'down ') + Math.abs(s.changePct) + '%' : ''), onclick: () => openSalaryForm(rec.id) },
+        h('span', { class: 'mo-pay-t' }, h('b', null, s.title || 'Pay'), h('span', { class: 'muted mo-sub-t' }, 'from ' + monthLabel(s.from))),
+        h('span', { class: 'mo-pay-track' }, bar), h('span', { class: 'mo-num' }, usd(s.monthly)), h('span', { class: 'mo-pay-c' }, pctChip(s.changePct, 'Start'))));
+    }))));
+  const bon = M.data.bonuses.slice().sort((a, b) => a.paidOn < b.paidOn ? 1 : -1);
+  out.append(card(secHead('Bonuses', btn('Add bonus', () => openBonusForm(), 'small quiet')),
+    bon.length ? h('ul', { class: 'mo-list' }, bon.map(b => h('li', null, h('span', { class: 'mo-li-name' }, monthLabel(b.paidOn) + (b.kind === 'shares' ? ', in shares' : '')), h('span', { class: 'mo-num' }, usd(b.amount)),
+      h('button', { type: 'button', class: 'btn small quiet', 'aria-label': 'Edit bonus from ' + monthLabel(b.paidOn), onclick: () => openBonusForm(b.id) }, 'Edit')))) : h('p', { class: 'muted' }, 'No bonuses added.')));
   return out;
-}
-function salaryReadout(years, i, e) {
-  const el = $('moReadout'); if (!el) return;
-  if (i == null) { el.replaceChildren(h('p', { class: 'muted' }, HINT)); return; }
-  const y = years[i] && e.years.find(x => x.year === years[i].year); if (!y) return;
-  const rows = [['Base pay', usd(y.base)], ['Bonus in cash', usd(y.bonusCash)], ['Bonus in shares', usd(y.bonusShares)], ['Total', usd(y.total)]];
-  if (!y.partial && y.changePct != null) rows.push(['On the year before', y.changePct === 0 ? 'No change' : (y.changePct > 0 ? 'Up ' : 'Down ') + Math.abs(y.changePct) + '%']);
-  readoutRows(el, y.year + (y.partial ? ' \u00b7 Part year' : ''), rows);
 }
 
 /* Plan */
@@ -622,16 +655,16 @@ function viewPlan() {
   if (warn.length) out.append(h('div', { class: 'banner mo-warnbox', role: 'group', 'aria-label': 'Forecast warnings' }, h('ul', { class: 'mo-warn-list' }, warn.map(t => h('li', null, t)))));
   const planCard = (title, dir) => {
     const items = M.data.plan.filter(x => x.dir === dir);
-    return card(h('div', { class: 'mo-chart-head' }, h('h2', { class: 'mo-h2' }, title), btn('Add', () => openPlanForm({ dir }), 'small primary')),
+    return card(secHead(title),
       items.length ? h('ul', { class: 'mo-list' }, items.map(x => h('li', null,
-        h('span', { class: 'mo-li-name' }, x.label || 'Untitled', h('span', { class: 'muted mo-sub-t' }, accName(x.accountId) + ' \u00b7 ' + (x.every === 'year' ? 'Every year' : 'Every month') + ' \u00b7 from ' + monthLabel(x.start) + (x.end ? ' to ' + monthLabel(x.end) : ''))),
-        h('span', { class: 'mo-num' }, usd(x.amount)), h('button', { type: 'button', class: 'btn small', 'aria-label': 'Edit ' + (x.label || 'plan item'), onclick: () => openPlanForm({ id: x.id }) }, 'Edit'))))
-        : h('p', { class: 'muted' }, dir === 'in' ? 'Nothing yet. Add anything that arrives on a regular basis, such as CPF or a monthly investment.' : 'Nothing yet. Add anything that leaves on a regular basis, such as a monthly bill.'));
+        h('span', { class: 'mo-li-name' }, x.label || 'Untitled', h('span', { class: 'muted mo-sub-t' }, accName(x.accountId) + ', ' + (x.every === 'year' ? 'every year' : 'every month') + ' from ' + monthLabel(x.start) + (x.end ? ' to ' + monthLabel(x.end) : ''))),
+        h('span', { class: 'mo-num' }, usd(x.amount)), h('button', { type: 'button', class: 'btn small quiet', 'aria-label': 'Edit ' + (x.label || 'plan item'), onclick: () => openPlanForm({ id: x.id }) }, 'Edit'))))
+        : h('p', { class: 'muted' }, dir === 'in' ? 'Nothing yet. Add regular amounts such as CPF or a monthly investment.' : 'Nothing yet. Add regular amounts such as a monthly bill.'));
   };
-  out.append(planCard('Money in', 'in'), planCard('Money out', 'out'));
+  out.append(h('div', { class: 'mo-two' }, planCard('Coming in', 'in'), planCard('Going out', 'out')));
   const r = M.data.settings.rates;
-  out.append(card(h('div', { class: 'mo-chart-head' }, h('h2', { class: 'mo-h2' }, 'Growth rates'), btn(M.saved ? 'Edit' : 'Choose rates', () => openRatesForm(), M.saved ? 'small' : 'small primary')),
-    h('p', { class: 'sec-note' }, 'Low, Middle, High (yearly growth, before any new money)'),
+  out.append(card(secHead('Growth rates', btn(M.saved ? 'Edit' : 'Choose rates', () => openRatesForm(), 'small quiet')),
+    h('p', { class: 'sec-note' }, 'Yearly growth, before any new contributions.'),
     h('div', { class: 'mo-stats' }, stat('Low', pctText(r.low)), stat('Middle', pctText(r.mid)), stat('High', pctText(r.high)), stat('Forecast length', plural(M.data.settings.years, 'year', 'years'))),
     M.saved ? null : h('p', { class: 'sec-note' }, 'These are starting values, not advice. Choose the rates you want to plan with.'),
     h('p', { class: 'sec-note' }, 'An estimate based on your plan and growth rates. Actual results will differ.')));
@@ -647,17 +680,24 @@ function drawCharts() {
   M.drawn = w;
   try {
     if (M.sub === 'overview') {
-      const res = mc().overview({ history: M.hist, forecast: M.fc, markers: markers(), width: w, range: M.range, now: M.now });
+      const res = mc().overview({ history: M.hist, forecast: M.showFc ? M.fc : null, markers: markers(), width: w, range: M.range, now: M.now, compare: lastRec() ? (compareWith(M.cmp, lastRec()) || {}).month : '' });
       box.innerHTML = res.svg;
       const svg = box.querySelector('svg');
       if (svg) M.detach = mc().attachReadout(svg, { months: res.months, onMove: i => overviewReadout(res.months, i) });
       box.onclick = ev => { const g = ev.target.closest && ev.target.closest('.mc-mk'); if (g) markerAction(g.getAttribute('data-id') || ''); };
       box.onkeydown = ev => { if (ev.key !== 'Enter' && ev.key !== ' ') return; const g = ev.target.closest && ev.target.closest('.mc-mk'); if (g) { ev.preventDefault(); markerAction(g.getAttribute('data-id') || ''); } };
     } else if (M.sub === 'salary') {
-      const e = calc().earnings(M.data, M.now), res = mc().salary({ earnings: e, width: w });
+      const ys = calc().earnings(M.data, M.now).years, res = mc().salary({ earnings: { years: ys }, width: w, selected: M.year == null && ys.length ? ys[ys.length - 1].year : M.year });
       box.innerHTML = res.svg;
-      const svg = box.querySelector('svg');
-      if (svg) M.detach = mc().attachReadout(svg, { years: res.years, onMove: i => salaryReadout(res.years, i, e) });
+      const pick = year => { M.year = year; render(true); const g = document.querySelector('#moChart .mc-sel'); if (g) g.focus(); };
+      const barOf = ev => ev.target.closest && ev.target.closest('.mc-bar');
+      box.onclick = ev => { const g = barOf(ev); if (g) pick(+g.getAttribute('data-year')); };
+      box.onkeydown = ev => {
+        const g = barOf(ev); if (!g) return;
+        const i = ys.findIndex(y => y.year === +g.getAttribute('data-year')), to = ev.key === 'ArrowLeft' ? i - 1 : ev.key === 'ArrowRight' ? i + 1 : ev.key === 'Home' ? 0 : ev.key === 'End' ? ys.length - 1 : ev.key === 'Enter' || ev.key === ' ' ? i : null;
+        if (to === null) return;
+        ev.preventDefault(); if (ys[to]) pick(ys[to].year);
+      };
     }
   } catch (e) { box.replaceChildren(h('p', { class: 'muted' }, 'The chart could not be drawn.')); }
 }
@@ -667,7 +707,7 @@ function openMonthForm(o) {
   o = o || {};
   if (!M.data) return;
   if (!M.data.accounts.length) {
-    openSheet('Update month', [h('p', null, 'Add your accounts first. Then you can record what each one holds.'), actions(cancelBtn('Not now'), sp(), btn('Add an account', () => openAccountForm(null, { back: () => openMonthForm(o), keep: true }), 'primary'))], { keep: !!o.keep });
+    openSheet('Update balances', [h('p', null, 'Add your accounts first. Then you can record what each one holds.'), actions(cancelBtn('Not now'), sp(), btn('Add an account', () => openAccountForm(null, { back: () => openMonthForm(o), keep: true }), 'primary'))], { keep: !!o.keep });
     return;
   }
   const d = o.draft || {};
@@ -756,7 +796,7 @@ function openMonthForm(o) {
       closeSheet(); return true;
     });
   });
-  openSheet('Update month', [form], { keep: !!o.keep, onData: () => { if (!sh.open) return; const t = texts(), day = F.asOf.input.value; load(F.month, t); F.asOf.input.value = day; } });
+  openSheet('Update balances', [form], { keep: !!o.keep, onData: () => { if (!sh.open) return; const t = texts(), day = F.asOf.input.value; load(F.month, t); F.asOf.input.value = day; } });
 }
 
 /* ---------- accounts ---------- */
@@ -900,7 +940,7 @@ function openPaymentForm(o) {
   };
   againB.addEventListener('click', () => doSave(true));
   const form = formEl([labelF.el, kindF.el, amtF.el, srcF.el, accF.el, paidF.el, dateF.el, dueF.el, st.el, actions(p ? del : null, sp(), cancelBtn(), p ? null : againB, saveB)], () => doSave(false));
-  openSheet(p ? 'Edit payment' : 'Add a payment', [form], { keep: !!o.keep });
+  openSheet(p ? 'Edit payment' : 'Add payment', [form], { keep: !!o.keep });
 }
 function openSeriesForm(propId, field) {
   const p = M.data.properties.find(x => x.id === propId); if (!p) return;
@@ -939,7 +979,7 @@ function openSalaryForm(id) {
     if (from == null || amt == null) return;
     await guarded(st, [saveB], async () => { await savePath('salary', id || newId('s'), { from, title: titleF.read() || '', monthly: amt.cents, note: noteF.read() || '' }); closeSheet(); return true; });
   });
-  openSheet(s ? 'Edit pay record' : 'Add a pay record', [form]);
+  openSheet(s ? 'Edit pay' : M.data.salary.length ? 'Add raise' : 'Add pay', [form]);
 }
 function openBonusForm(id) {
   const b = id ? M.data.bonuses.find(x => x.id === id) : null;
@@ -952,7 +992,7 @@ function openBonusForm(id) {
     if (paidOn == null || amt == null) return;
     await guarded(st, [saveB], async () => { await savePath('bonuses', id || newId('b'), { paidOn, amount: amt.cents, kind: kindF.read(), note: noteF.read() || '' }); closeSheet(); return true; });
   });
-  openSheet(b ? 'Edit bonus' : 'Add a bonus', [form]);
+  openSheet(b ? 'Edit bonus' : 'Add bonus', [form]);
 }
 function openPlanForm(o) {
   o = o || {};
@@ -960,7 +1000,7 @@ function openPlanForm(o) {
   const accts = openAccountsIn('9999-12');
   if (!accts.length) { openSheet('Add to your plan', [h('p', null, 'Add an account first. Each plan item moves money in or out of one account.'), actions(cancelBtn('Not now'))]); return; }
   const labelF = textField('Name', { max: 60, value: x ? x.label : '', required: true, reqMsg: 'Name this item, for example CPF contribution.' });
-  const dirF = selectField('Direction', [['in', 'Money in'], ['out', 'Money out']], x ? x.dir : o.dir || 'in');
+  const dirF = selectField('Direction', [['in', 'Coming in'], ['out', 'Going out']], x ? x.dir : o.dir || 'in');
   const accF = selectField('Account', accts.map(a => [a.id, a.name]), x ? x.accountId : accts[0].id);
   const amtF = amountField('Amount', { cents: x ? x.amount : null });
   const everyF = selectField('How often', [['month', 'Every month'], ['year', 'Every year']], x ? x.every : 'month');
@@ -981,7 +1021,7 @@ function openRatesForm() {
   const lowF = pctField('Low', { value: r.low, lo: -50, hi: 100 }), midF = pctField('Middle', { value: r.mid, lo: -50, hi: 100 }), highF = pctField('High', { value: r.high, lo: -50, hi: 100 });
   const yrF = intField('Forecast length (years)', { value: M.data.settings.years, lo: 1, hi: 30 });
   const st = statusLine(), saveB = saveBtn('Save');
-  const form = formEl([h('p', { class: 'sec-note' }, 'Low, Middle, High (yearly growth, before any new money)'), M.saved ? null : h('p', { class: 'sec-note' }, 'These are starting values, not advice. Change them to the rates you want to plan with.'),
+  const form = formEl([h('p', { class: 'sec-note' }, 'Yearly growth, before any new contributions.'), M.saved ? null : h('p', { class: 'sec-note' }, 'These are starting values, not advice. Change them to the rates you want to plan with.'),
     h('div', { class: 'mo-three' }, lowF.el, midF.el, highF.el), yrF.el, st.el, actions(sp(), cancelBtn(), saveB)], async () => {
     const low = lowF.read(), mid = midF.read(), high = highF.read(), years = yrF.read();
     if (low == null || mid == null || high == null || years == null) return;
@@ -1043,9 +1083,9 @@ function openImport() {
 function openSecurity() {
   openSheet('Lock and security', [
     h('p', null, 'Locking asks for your passphrase again on this device. Your figures stay saved.'),
-    actions(btn('Lock Money on this device', async () => { closeSheet(); try { await M.money.lock(); } catch (e) {} refreshData(); render(true); }, 'primary')),
+    actions(btn('Lock Wealth on this device', async () => { closeSheet(); try { await M.money.lock(); } catch (e) {} refreshData(); render(true); }, 'primary')),
     h('div', { class: 'st-sec' }, h('h3', null, 'Passphrase'), actions(btn('Change passphrase', () => openChangePass({ keep: true })))),
-    h('div', { class: 'st-sec' }, h('h3', null, 'Forgotten or no longer needed'), actions(btn('Erase all money data', () => openErase({ keep: true }), 'danger'))),
+    h('div', { class: 'st-sec' }, h('h3', null, 'Forgotten or no longer needed'), actions(btn('Erase all Wealth data', () => openErase({ keep: true }), 'danger'))),
     actions(sp(), cancelBtn('Close'))
   ]);
 }
@@ -1060,15 +1100,15 @@ function openChangePass(o) {
     if (y !== z) { x = y = z = ''; st.set('The two passphrases do not match.'); return; }
     st.busy = true; saveB.disabled = true; saveB.textContent = 'Changing\u2026'; st.set('');
     await frame();
-    try { await M.money.changePassphrase(x, y); st.busy = false; x = y = z = ''; openSheet('Passphrase changed', [h('p', null, 'Use the new passphrase when you unlock Money on your other devices.'), actions(sp(), btn('Done', () => closeSheet(), 'primary'))], { keep: true }); return; }
+    try { await M.money.changePassphrase(x, y); st.busy = false; x = y = z = ''; openSheet('Passphrase changed', [h('p', null, 'Use the new passphrase when you unlock Wealth on your other devices.'), actions(sp(), btn('Done', () => closeSheet(), 'primary'))], { keep: true }); return; }
     catch (e) { st.set(e && e.code === 'wrong' ? WRONG : e && e.code === 'weak' ? RULE : e && e.code === 'sync_first' ? CANNOT_SYNC : 'Could not change the passphrase. Try again.'); }
     x = y = z = ''; st.busy = false; saveB.disabled = false; saveB.textContent = 'Change passphrase';
   });
   openSheet('Change passphrase', [form], { keep: !!(o && o.keep) });
 }
 function openErase(o) {
-  const step1 = () => openSheet('Erase all money data', [
-    h('p', null, 'Erase all money data. This removes your figures from every device and cannot be undone.'),
+  const step1 = () => openSheet('Erase all Wealth data', [
+    h('p', null, 'Erase all Wealth data. This removes your figures from every device and cannot be undone.'),
     h('p', { class: 'sec-note' }, 'This removes your accounts and monthly balances, your property, payments and loan details, your pay records and bonuses, your plan and growth rates, and the passphrase that protects them.'),
     h('p', { class: 'sec-note' }, 'Encrypted copies may remain in backup files you saved and in the history of your GitHub repository. They cannot be read without your passphrase.'),
     h('p', { class: 'sec-note' }, 'Your career and life moments and photos are not touched.'),
@@ -1077,7 +1117,7 @@ function openErase(o) {
   const step2 = () => openSheet('Erase everything?', [
     h('p', null, 'Everything listed will be erased now, here and on every device that syncs. This cannot be undone.'),
     h('p', { class: 'status', id: 'moEraseMsg', role: 'alert' }),
-    actions(sp(), cancelBtn('Keep my data'), btn('Erase all money data', async () => {
+    actions(sp(), cancelBtn('Keep my data'), btn('Erase all Wealth data', async () => {
       try { await M.money.erase(); } catch (e) { const m = $('moEraseMsg'); if (m) m.textContent = 'Could not erase. Try again.'; return; }
       closeSheet(); refreshData(); M.msg = ''; render(true);
     }, 'danger'))
@@ -1108,7 +1148,7 @@ function sharedPicture(kind, width) {
   const tot = list.map(r => r.recorded ? r.total : null), n = list.length;
   const shape = { months: list.map(r => r.month), net: calc().shape(tot), savings: onScale(tot, list.map(r => r.recorded ? r.liquid : null)),
     property: onScale(tot, list.map(r => r.recorded ? r.total - r.liquid : null)) };
-  const fc = M.fc && M.fc.months.length ? M.fc : null;
+  const fc = M.showFc && M.fc && M.fc.months.length ? M.fc : null;   // the picture shows what the page shows
   if (fc) {
     const tail = k => calc().shape(tot.concat(fc[k].map(x => x.total))).slice(n);
     shape.fcMonths = fc.months.slice(); shape.low = tail('low'); shape.mid = tail('mid'); shape.high = tail('high');
@@ -1188,30 +1228,25 @@ function hideMoney() {
   const t = document.querySelector('#tabs .tab[aria-selected="true"]'); if (t) t.focus();
 }
 let shareTouched = false;
-let headOpen = null;
 function head(active) {
-  const bar = $('headActions'); if (!bar) return;
-  let b1 = $('btnMoMonth'), b2 = $('btnMoHide');
-  const share = $('btnShare');
+  const bar = $('topActions'); if (!bar) return;
+  const share = $('btnShare'); let b = $('btnMoHide');
   if (!active) {
-    if (b1) b1.remove();
-    if (b2) b2.remove();
+    if (b) b.remove();
     if (shareTouched) { share.hidden = false; shareTouched = false; }
     return;
   }
-  const open = M.phase === 'ready' && M.money.status().state === 'open';
-  if (!b1) { b1 = h('button', { type: 'button', class: 'btn primary', id: 'btnMoMonth', onclick: () => openMonthForm() }, 'Update month'); bar.insertBefore(b1, $('btnSettings')); }
-  if (!b2) { b2 = h('button', { type: 'button', class: 'btn', id: 'btnMoHide', onclick: hideMoney }, 'Hide Money'); bar.append(b2); }
-  b1.hidden = !open; share.hidden = !open; shareTouched = true;
+  if (!b) { b = h('button', { type: 'button', class: 'tbtn', id: 'btnMoHide', 'aria-label': 'Hide Wealth', title: 'Hide Wealth on this device', onclick: hideMoney }, icon('eyeoff', 20), h('span', null, 'Hide')); bar.insertBefore(b, share); }
+  share.hidden = !(M.phase === 'ready' && M.money.status().state === 'open'); shareTouched = true;
 }
 function settings(el) {
   if (!el) return;
   el.replaceChildren();
-  const bk = $('stBackMoney'); if (bk) { bk.textContent = available() ? 'Your Money figures are included, encrypted. To read them after a restore you need your passphrase.' : ''; bk.hidden = !available(); }
+  const bk = $('stBackMoney'); if (bk) { bk.textContent = available() ? 'Your Wealth figures are included, encrypted. To read them after a restore you need your passphrase.' : ''; bk.hidden = !available(); }
   if (!isHidden() || !H.state.db || H.state.snapshot) { el.hidden = true; return; }
   el.hidden = false;
-  el.append(h('h3', null, 'Money'), h('p', { class: 'sec-note' }, 'The Money tab is hidden on this device.'),
-    h('div', { class: 'sheet-actions' }, h('button', { type: 'button', class: 'btn', onclick: () => { setHidden(false); el.hidden = true; el.replaceChildren(); H.refreshTabs(); } }, 'Show the Money tab')));
+  el.append(h('h3', null, 'Wealth'), h('p', { class: 'sec-note' }, 'Wealth is hidden on this device.'),
+    h('div', { class: 'sheet-actions' }, h('button', { type: 'button', class: 'btn', onclick: () => { setHidden(false); el.hidden = true; el.replaceChildren(); H.refreshTabs(); } }, 'Show Wealth')));
 }
 function init(host) {
   H = host;

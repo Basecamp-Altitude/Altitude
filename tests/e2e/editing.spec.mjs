@@ -4,7 +4,7 @@ test.describe('editor (canEdit)', () => {
   test('add a moment: it appears in the list and the chart', async ({ page }) => {
     await openApp(page);
     await expect(page.locator('.mk')).toHaveCount(12);
-    await page.getByRole('button', { name: 'Add a moment' }).click();
+    await page.getByRole('button', { name: 'Add moment' }).click();
     await expect(page.locator('#editor')).toBeVisible();
     await page.locator('#edName').fill('Won the big account');
     await page.locator('#edMonth').selectOption({ label: 'Mar' });
@@ -19,7 +19,7 @@ test.describe('editor (canEdit)', () => {
 
   test('after adding, the new moment is the selected one in the detail', async ({ page }) => {
     await openApp(page);
-    await page.getByRole('button', { name: 'Add a moment' }).click();
+    await page.getByRole('button', { name: 'Add moment' }).click();
     await page.locator('#edName').fill('Won the big account');
     await page.locator('#edYear').fill('2021');
     await page.locator('#edSave').click();
@@ -58,7 +58,7 @@ test.describe('editor (canEdit)', () => {
 
   test('an empty headline shows a validation message and does not save', async ({ page }) => {
     await openApp(page);
-    await page.getByRole('button', { name: 'Add a moment' }).click();
+    await page.getByRole('button', { name: 'Add moment' }).click();
     await page.locator('#edSave').click();
     await expect(page.locator('#edStatus')).toHaveText('Give this moment a headline.');
     await expect(page.locator('#editor')).toBeVisible();
@@ -71,7 +71,7 @@ test.describe('viewer (canEdit false)', () => {
   test('no Add, Edit or Delete controls', async ({ page }) => {
     await openApp(page);
     await expect(page.locator('.mk')).toHaveCount(12);
-    await expect(page.getByRole('button', { name: 'Add a moment' })).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Add moment' })).toBeHidden();
     await expect(page.getByRole('button', { name: 'Edit title' })).toBeHidden();
     await expect(page.locator('#detail').getByRole('button', { name: 'Edit' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Remove examples' })).toHaveCount(0);

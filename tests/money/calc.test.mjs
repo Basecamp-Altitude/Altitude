@@ -607,3 +607,13 @@ test('a loan whose first payment lies in the forecast is repaid from the month a
   // one month before the last two repayments the loan is nearly gone: the property is then almost fully owned
   assert.ok(f.at(-1).property > 60000000 - 3 * pm);
 });
+
+test('earnings: base pay and bonus have their own yearly change', () => {
+  const y = C.earnings(data({ salary: [{ id: 's1', from: '2022-01', title: '', monthly: 100000, note: '' }, { id: 's2', from: '2024-01', title: '', monthly: 150000, note: '' }],
+    bonuses: [{ id: 'b1', paidOn: '2023-03', amount: 200000, kind: 'cash', note: '' }, { id: 'b2', paidOn: '2024-03', amount: 300000, kind: 'cash', note: '' }] }), '2025-12').years;
+  assert.deepEqual(y.map(x => [x.year, x.changePct, x.baseChangePct, x.bonusChangePct]), [
+    [2022, null, null, null],
+    [2023, 16.7, 0, null],            // a first bonus has nothing to be compared with
+    [2024, 50, 50, 50],
+    [2025, -14.3, 0, -100]]);
+});

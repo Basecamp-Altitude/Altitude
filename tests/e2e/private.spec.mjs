@@ -42,7 +42,7 @@ test.describe('the hide switch', () => {
 
   test('a new moment with the switch off writes neither field; with it on writes both', async ({ page }) => {
     await openApp(page);
-    await page.getByRole('button', { name: 'Add a moment' }).click();
+    await page.getByRole('button', { name: 'Add moment' }).click();
     await expect(page.locator('#edPrivate')).not.toBeChecked();
     await page.locator('#edName').fill('Brand new');
     await page.locator('#edYear').fill('2020');
@@ -52,7 +52,7 @@ test.describe('the hide switch', () => {
     expect(d1).not.toHaveProperty('private');
     expect(d1).not.toHaveProperty('privateAt');
     const before = Date.now();
-    await page.getByRole('button', { name: 'Add a moment' }).click();
+    await page.getByRole('button', { name: 'Add moment' }).click();
     await page.locator('#edName').fill('Brand new and hidden');
     await page.locator('#edYear').fill('2020');
     await page.locator('#edPrivate').check();
@@ -237,7 +237,7 @@ test.describe('the copied text and the share sheet', () => {
     await openShare(page);
     await expect(page.locator('#shHidden')).toHaveText('1 moment is hidden and left out.');
     await page.keyboard.press('Escape');
-    await page.getByRole('tab', { name: 'Both' }).click();
+    await page.getByRole('tab', { name: 'All', exact: true }).click();
     await openShare(page);
     await expect(page.locator('#shHidden')).toHaveText('2 moments are hidden and left out.');
   });

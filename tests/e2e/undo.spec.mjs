@@ -106,7 +106,7 @@ test.describe('moment', () => {
     await deleteMoment(page, mine.id);
     await page.getByRole('tab', { name: 'Life' }).click();
     await expect(msg(page)).toHaveText('Moment deleted.');
-    await page.getByRole('tab', { name: 'Both' }).click();
+    await page.getByRole('tab', { name: 'All', exact: true }).click();
     await expect(msg(page)).toHaveText('Moment deleted.');
     await page.getByRole('tab', { name: 'Life' }).click();
     await page.getByRole('button', { name: 'Undo' }).click();

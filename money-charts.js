@@ -1,9 +1,10 @@
 /* Altitude money charts. Drawing only: the numbers come from money-calc.js (docs/money-contract.md), the design is in
  * docs/money-ui.md. Every function is pure: data in, SVG or HTML text out. Nothing here reads the page, storage or a clock.
  *
- *   overview({history, forecast, markers, width, range, now})  -> {svg, W, H, months, markers}
+ *   overview({history, forecast, markers, width, range, now, compare})  -> {svg, W, H, months, markers}   compare: a month to mark
+ *   mix({liquid, property, reserved})                            -> html
  *   propertyBar({paidCash, paidCpf, setAside, loan, price})     -> html
- *   salary({earnings, width})                                    -> {svg, W, H, years}
+ *   salary({earnings, width, selected})                          -> {svg, W, H, years}   each bar is a button with data-year
  *   shared({kind, ...index series, width})                       -> {svg}   index numbers and percentages only
  *   table({kind, ...inputs of that chart})                       -> html
  *   money(cents, {short, sign})                                  -> '$1,234' / '$250k' / '+$5,200' / '−$5,200'
@@ -196,7 +197,6 @@
     var fcEnd = fc ? fc[fc.length - 1].i : hEnd;
 
     var vis = rows.filter(function (r) { return r.i >= h0 && r.i <= hEnd; });
-    var negMode = vis.some(function (r) { return r.ok && (r.liquid < 0 || r.top < 0 || r.top - r.liquid < 0); });
 
     /* y scale */
     var lo = 0, hi = 0;
@@ -212,16 +212,8 @@
     /* markers: lanes on the strip */
     var domEnd = Math.max(hEnd, fcEnd), mk = normMarkers(o.markers).filter(function (m) { return m.i >= h0 && m.i <= domEnd; });
 
-    /* x scale: history gets the left half and the forecast the right half whenever there is a forecast */
-    var hw = fc ? plotW / 2 : plotW, mid = left + hw;
-    function xOf(i) {
-      if (i <= hEnd) {
-        if (hEnd === h0) return fc ? mid : left + plotW / 2;
-        return left + (i - h0) / (hEnd - h0) * hw;
-      }
-      if (fcEnd <= hEnd) return mid;
-      return mid + (i - hEnd) / (fcEnd - hEnd) * (plotW - hw);
-    }
+    /* x scale: one scale for history and forecast, so a year is as wide after today as before it */
+    function xOf(i) { return domEnd === h0 ? left + plotW / 2 : left + (clamp(i, h0, domEnd) - h0) / (domEnd - h0) * plotW; }
     mk.forEach(function (m) { m.x = xOf(m.i); });
     mk.sort(function (a, b) { return a.x - b.x || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); });
     var laneEnd = [-Infinity, -Infinity, -Infinity];
@@ -278,39 +270,30 @@
       body += '<path class="mc-band" d="M' + lowP.join(' L') + ' L' + highP.join(' L') + ' L' + P(xs, ys) + ' Z"/>';
       body += '<path class="mc-mid" d="' + midP.join(' ') + '"/>';
     }
-    /* history */
-    runs.forEach(function (run) {
-      var n = run.length;
-      if (!negMode) {
-        if (n === 1) {
-          var q = run[0];
-          body += '<rect class="mc-a-save" x="' + N(q.x - 4) + '" y="' + N(Math.min(y0, q.yl)) + '" width="8" height="' + N(Math.abs(y0 - q.yl)) + '"/>';
-          body += '<rect class="mc-a-prop" x="' + N(q.x - 4) + '" y="' + N(Math.min(q.yl, q.yt)) + '" width="8" height="' + N(Math.abs(q.yl - q.yt)) + '"/>';
-        } else {
-          var bl = 'M' + P(run[0].x, y0), gd = 'M' + P(run[0].x, run[0].yt), k;
-          run.forEach(function (p) { bl += ' L' + P(p.x, p.yl); gd += ' L' + P(p.x, p.yt); });
-          bl += ' L' + P(run[n - 1].x, y0) + ' Z';
-          for (k = n - 1; k >= 0; k--) gd += ' L' + P(run[k].x, run[k].yl);
-          gd += ' Z';
-          body += '<path class="mc-a-save" d="' + bl + '"/><path class="mc-a-prop" d="' + gd + '"/>';
-        }
-      }
-    });
+    /* history: a light wash under net worth, then savings, then net worth on top */
+    var lines = '';
     runs.forEach(function (run) {
       var n = run.length;
       if (n === 1) {
-        body += '<circle class="mc-dot-net" cx="' + N(run[0].x) + '" cy="' + N(run[0].yt) + '" r="4"/>';
-        if (negMode) body += '<circle class="mc-dot-save" cx="' + N(run[0].x) + '" cy="' + N(run[0].yl) + '" r="3.5"/>';
+        lines += '<circle class="mc-dot-save" cx="' + N(run[0].x) + '" cy="' + N(run[0].yl) + '" r="3.5"/><circle class="mc-dot-net" cx="' + N(run[0].x) + '" cy="' + N(run[0].yt) + '" r="4"/>';
         return;
       }
-      if (negMode) body += '<path class="mc-l-save" d="M' + run.map(function (p) { return P(p.x, p.yl); }).join(' L') + '"/>';
-      body += '<path class="mc-l-net" d="M' + run.map(function (p) { return P(p.x, p.yt); }).join(' L') + '"/>';
+      var top = run.map(function (p) { return P(p.x, p.yt); }).join(' L');
+      body += '<path class="mc-a-net" d="M' + P(run[0].x, y0) + ' L' + top + ' L' + P(run[n - 1].x, y0) + ' Z"/>';
+      lines += '<path class="mc-l-save" d="M' + run.map(function (p) { return P(p.x, p.yl); }).join(' L') + '"/><path class="mc-l-net" d="M' + top + '"/>';
     });
+    body += lines;
+    /* the month compared with, and the latest month */
+    var cmpI = monthIdx(o.compare), cmpRow = fin(cmpI) && cmpI < lastRec && cmpI >= h0 ? rec.filter(function (r) { return r.i === cmpI; })[0] : null;
+    if (cmpRow) body += '<circle class="mc-dot-cmp" cx="' + N(xOf(cmpI)) + '" cy="' + N(yOf(cmpRow.top)) + '" r="5.5"/>';
+    body += '<circle class="mc-dot-net mc-dot-last" cx="' + N(xOf(lastRec)) + '" cy="' + N(yOf(lastRow.top)) + '" r="5.5"/>';
     /* today */
-    var tx = xOf(fin(nowI) ? clamp(nowI, h0, hEnd) : hEnd);
-    body += '<line class="mc-today" x1="' + N(tx) + '" y1="' + N(plotTop) + '" x2="' + N(tx) + '" y2="' + N(plotBottom) + '"/>';
-    var todayRight = tx + 6 + tw('Today', 12) <= W - right;
-    body += '<text class="mc-ax mc-halo" x="' + N(todayRight ? tx + 6 : tx - 6) + '" y="' + N(plotTop + 13) + '" text-anchor="' + (todayRight ? 'start' : 'end') + '">Today</text>';
+    if (fc) {
+      var tx = xOf(fin(nowI) ? clamp(nowI, h0, hEnd) : hEnd);
+      body += '<line class="mc-today" x1="' + N(tx) + '" y1="' + N(plotTop) + '" x2="' + N(tx) + '" y2="' + N(plotBottom) + '"/>';
+      var todayRight = tx + 6 + tw('Today', 12) <= W - right;
+      body += '<text class="mc-ax mc-halo" x="' + N(todayRight ? tx + 6 : tx - 6) + '" y="' + N(plotTop + 13) + '" text-anchor="' + (todayRight ? 'start' : 'end') + '">Today</text>';
+    }
 
     /* x labels */
     xl.forEach(function (b) {
@@ -333,9 +316,7 @@
     });
 
     /* legend */
-    var legY = plotBottom + 30, items = [{ kind: negMode ? 'line' : 'box', cls: negMode ? 'mc-l-save' : 'mc-a-save', label: 'Savings and investments ' + money(lastRow.liquid, { short: true }) }];
-    if (!negMode) items.push({ kind: 'box', cls: 'mc-a-prop', label: 'Property and set aside ' + money(lastRow.top - lastRow.liquid, { short: true }) });
-    items.push({ kind: 'line', cls: 'mc-l-net', label: 'Net worth ' + money(lastRow.top, { short: true }) });
+    var legY = plotBottom + 30, items = [{ kind: 'line', cls: 'mc-l-net', label: 'Net worth ' + money(lastRow.top, { short: true }) }, { kind: 'line', cls: 'mc-l-save', label: 'Savings and investments ' + money(lastRow.liquid, { short: true }) }];
     if (fc) items.push({ kind: 'box', cls: 'mc-band', label: 'Forecast, low to high' });
     var lg = legend(items, left, W - right, legY), H = legY + lg.h + 4;
 
@@ -373,20 +354,33 @@
     if (!(whole > 0)) return '';
     var rest = Math.max(0, price - sum);
     if (rest > 0) parts.push({ key: 'rest', cls: 'mc-s-rest', label: 'Still to pay', v: rest });
-    var cid = nextId('mc-c'), x = 0, rects = '', sr = [];
+    return shareBar(parts, whole, 'Share of the price: ');
+  }
+
+  /* What net worth is made of. A part below zero has no share, so there is a list without a bar then. */
+  function mix(o) {
+    o = o || {};
+    var parts = [
+      { cls: 'mc-s-cash', label: 'Savings and investments', v: fin(o.liquid) ? o.liquid : 0 },
+      { cls: 'mc-s-cpf', label: 'Property', v: fin(o.property) ? o.property : 0 },
+      { cls: 'mc-s-aside', label: 'Set aside for property', v: fin(o.reserved) ? o.reserved : 0 }
+    ].filter(function (p, k) { return k === 0 || p.v !== 0; });
+    var sum = parts.reduce(function (a, p) { return a + p.v; }, 0), ok = sum > 0 && parts.every(function (p) { return p.v >= 0; });
+    return shareBar(parts, ok ? sum : 0, 'Share of net worth: ');
+  }
+
+  function shareBar(parts, whole, intro) {
+    var cid = nextId('mc-c'), x = 0, rects = '', sr = [], lis = '';
     parts.forEach(function (p) {
-      if (!(p.v > 0)) return;
-      var w = p.v / whole * 100;
+      if (whole > 0 && !(p.v > 0)) return;
+      var share = pctText(pct(p.v, whole)), w = whole > 0 ? p.v / whole * 100 : 0;
       rects += '<rect class="mc-ps ' + esc(p.cls) + '" x="' + N(x) + '%" y="0" width="' + N(w) + '%" height="28"/>';
       x += w;
-      sr.push(p.label + ' ' + pctText(pct(p.v, whole)));
+      sr.push(p.label + ' ' + share);
+      lis += '<li><svg class="mc-sw" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect class="' + esc(p.cls) + '" width="12" height="12" rx="3"/></svg><span class="mc-lg-name">' + esc(p.label) + '</span><span class="mc-lg-val">' + esc(money(p.v)) + '</span>' +
+        (whole > 0 ? '<span class="mc-lg-pct">' + esc(share) + '</span>' : '') + '</li>';
     });
-    var bar = '<svg class="mc-pbar" width="100%" height="28" role="img" aria-label="' + esc('Share of the price: ' + sr.join(', ')) + '"><defs><clipPath id="' + cid + '"><rect x="0" y="0" width="100%" height="28" rx="8"/></clipPath></defs><g clip-path="url(#' + cid + ')"><rect class="mc-track" x="0" y="0" width="100%" height="28"/>' + rects + '</g></svg>';
-    var lis = '';
-    parts.forEach(function (p) {
-      if (!(p.v > 0)) return;
-      lis += '<li><svg class="mc-sw" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect class="mc-ps ' + esc(p.cls) + '" x="1" y="2" width="14" height="12" rx="3"/></svg><span class="mc-lg-name">' + esc(p.label) + '</span><span class="mc-lg-val">' + esc(pctText(pct(p.v, whole)) + ' \u00b7 ' + money(p.v)) + '</span></li>';
-    });
+    var bar = whole > 0 ? '<svg class="mc-pbar" width="100%" height="28" role="img" aria-label="' + esc(intro + sr.join(', ')) + '"><defs><clipPath id="' + cid + '"><rect x="0" y="0" width="100%" height="28" rx="8"/></clipPath></defs><g clip-path="url(#' + cid + ')">' + rects + '</g></svg>' : '';
     return '<div class="mc-prop">' + bar + '<ul class="mc-legend">' + lis + '</ul></div>';
   }
 
@@ -396,7 +390,7 @@
     if (e && typeof e === 'object' && Array.isArray(e.years)) e.years.forEach(function (y) {
       if (!y || typeof y !== 'object' || !fin(y.year) || y.year < 1900 || y.year > 2400 || Math.floor(y.year) !== y.year) return;
       var b = Math.max(0, fin(y.base) ? y.base : 0), c = Math.max(0, fin(y.bonusCash) ? y.bonusCash : 0), s = Math.max(0, fin(y.bonusShares) ? y.bonusShares : 0);
-      map[y.year] = { year: y.year, base: b, bonusCash: c, bonusShares: s, sum: b + c + s, partial: !!y.partial, changePct: fin(y.changePct) ? y.changePct : null };
+      map[y.year] = { year: y.year, base: b, bonusCash: c, bonusShares: s, sum: b + c + s, partial: !!y.partial, changePct: !y.partial && fin(y.changePct) ? y.changePct : null };
     });
     Object.keys(map).map(Number).sort(function (a, b) { return a - b; }).forEach(function (k) { years.push(map[k]); });
     if (e && typeof e === 'object' && Array.isArray(e.steps)) e.steps.forEach(function (s) {
@@ -414,149 +408,69 @@
     return 'M' + P(x, y + h) + ' V' + N(y + r) + ' Q' + P(x, y) + ' ' + P(x + r, y) + ' H' + N(x + w - r) + ' Q' + P(x + w, y) + ' ' + P(x + w, y + r) + ' V' + N(y + h) + ' Z';
   }
 
+  function pctSign(p, whole) { var v = Math.abs(p).toFixed(whole ? 0 : 1); return (+v === 0 ? '' : p > 0 ? '+' : MINUS) + v + '%'; }
+
   function salary(o) {
     o = o || {};
-    var W = clampW(o.width), narrow = W < 520, E = normEarnings(o.earnings), Y = E.years;
+    var W = clampW(o.width), narrow = W < 520, Y = normEarnings(o.earnings).years;
     if (!Y.length) return { svg: '', W: W, H: 0, years: [] };
-    var first = Y[0].year, last = Y[Y.length - 1].year, ncol = last - first + 1;
-
-    var maxSum = 0, maxStep = 0;
+    var first = Y[0].year, last = Y[Y.length - 1].year, ncol = last - first + 1, maxSum = 0;
+    var sel = Y.some(function (y) { return y.year === o.selected; }) ? o.selected : last;
     Y.forEach(function (y) { maxSum = Math.max(maxSum, y.sum); });
-    E.steps.forEach(function (s) { maxStep = Math.max(maxStep, s.monthly); });
-    var tk1 = niceTicks(0, maxSum > 0 ? maxSum : 100000, 4), tk2 = niceTicks(0, maxStep > 0 ? maxStep : 100000, 2);
-    var lab1 = tk1.map(function (t) { return money(t, { short: true }); }), lab2 = tk2.map(function (t) { return money(t, { short: true }); }), maxLab = 0;
-    lab1.concat(lab2).forEach(function (t) { maxLab = Math.max(maxLab, t.length); });
-    var left = Math.max(40, Math.ceil(maxLab * 7.2) + 14), right = 14, plotW = W - left - right, colW = plotW / ncol;
-    var barW = Math.max(1.5, Math.min(24, colW * 0.7));
+    var tk = niceTicks(0, maxSum > 0 ? maxSum : 100000, 4), labs = tk.map(function (t) { return money(t, { short: true }); }), maxLab = 0;
+    labs.forEach(function (t) { maxLab = Math.max(maxLab, t.length); });
+    var left = Math.max(40, Math.ceil(maxLab * 7.2) + 10), right = 4, plotW = W - left - right, colW = plotW / ncol;
+    var barW = Math.max(1.5, Math.min(40, colW * 0.64));
     function cx(year) { return left + (year - first + 0.5) * colW; }
-    function xm(i) { return left + ((Math.floor(i / 12) - first) + ((i % 12) / 12)) * colW; }
-
-    var capH = 20, headroom = 34, barsTop = capH + 6, barsH = (narrow ? 190 : 230) + headroom, barsBottom = barsTop + barsH;
-    var d1min = tk1[0], d1max = tk1[tk1.length - 1];
-    function y1(v) { return barsBottom - clamp(v, d1min, d1max) / (d1max - d1min) * (barsH - headroom); }
-    var xEnd = left + plotW, segList = E.steps.map(function (s, q) {
-      var xa = xm(s.from), xb = fin(s.to) ? xm(s.to + 1) : xEnd;
-      if (!fin(s.to) && E.steps[q + 1]) xb = Math.min(xb, xm(E.steps[q + 1].from));
-      return { s: s, xa: clamp(xa, left, xEnd), xb: clamp(xb, left, xEnd) };
-    }).filter(function (g) { return g.xb > g.xa || g.xb === g.xa; });
-    var roles = [], pt = null, rowEnd = [-1e9, -1e9];
-    segList.forEach(function (g) { if (g.s.title && g.s.title !== pt) roles.push(g); if (g.s.title) pt = g.s.title; });
-    roles.forEach(function (g, q) {
-      // The latest role always gets its name: it may start left of its tick, and an earlier name gives way to it.
-      var last = q === roles.length - 1, w = tw(g.s.title, 12);
-      g.tx = last ? Math.max(left, Math.min(g.xa + 4, W - 4 - w)) : g.xa + 4;
-      g.row = g.tx >= rowEnd[0] + 8 ? 0 : g.tx >= rowEnd[1] + 8 ? 1 : last && rowEnd[1] < rowEnd[0] ? 1 : 0;
-      rowEnd[g.row] = g.tx + w;
-    });
-    roles.forEach(function (g, q) {
-      var next = null;
-      for (var z = q + 1; z < roles.length; z++) if (roles[z].row === g.row && (!next || roles[z].tx < next.tx)) next = roles[z];
-      var room = q === roles.length - 1 ? W - 4 - g.tx + 0.01 : (next ? next.tx - 4 : xEnd) - g.xa - 12, t = g.s.title;
-      if (tw(t, 12) > room) { var chars = Math.floor(room / 7.2) - 1; t = chars < 6 ? '' : t.slice(0, chars).replace(/\s+$/, '') + '\u2026'; }
-      g.text = t;
-    });
-    var rolesH = roles.some(function (g) { return g.row === 1; }) ? 36 : 18;
-    var cap2Y = barsBottom + 34, stTop = cap2Y + 10 + rolesH, stH = narrow ? 80 : 100, stBottom = stTop + stH;
-    var d2max = tk2[tk2.length - 1];
-    function y2(v) { return stBottom - clamp(v, 0, d2max) / d2max * stH; }
-    var axisY = stBottom + 20;
-
-    var hid = nextId('mc-h'), body = '';
-    body += '<defs><pattern id="' + hid + '" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="mc-hatch-bg" width="6" height="6"/><line class="mc-hatch-line" x1="0" y1="0" x2="0" y2="6"/></pattern></defs>';
-    body += '<text class="mc-cap" x="' + N(left) + '" y="14">Earned each year</text>';
-    tk1.forEach(function (t, k) {
-      var y = y1(t);
-      body += '<line class="mc-gl' + (t === 0 ? ' mc-zero' : '') + '" x1="' + N(left) + '" y1="' + N(y) + '" x2="' + N(W - right) + '" y2="' + N(y) + '"/><text class="mc-ax" x="' + N(left - 8) + '" y="' + N(y + 4) + '" text-anchor="end">' + esc(lab1[k]) + '</text>';
+    var plotTop = 26, plotH = narrow ? 200 : 240, plotBottom = plotTop + plotH, dmax = tk[tk.length - 1];
+    function yOf(v) { return plotBottom - clamp(v, 0, dmax) / dmax * plotH; }
+    var hid = nextId('mc-h'), body = '<defs><pattern id="' + hid + '" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="mc-hatch-bg" width="6" height="6"/><line class="mc-hatch-line" x1="0" y1="0" x2="0" y2="6"/></pattern></defs>';
+    tk.forEach(function (t, k) {
+      var y = yOf(t);
+      body += '<line class="mc-gl' + (t === 0 ? ' mc-zero' : '') + '" x1="' + N(left) + '" y1="' + N(y) + '" x2="' + N(W - right) + '" y2="' + N(y) + '"/><text class="mc-ax" x="' + N(left - 8) + '" y="' + N(y + 4) + '" text-anchor="end">' + esc(labs[k]) + '</text>';
     });
 
-    /* bars */
-    var rects = [], anyPart = false, hasShares = false;
+    /* the change in total pay above each bar; where two would touch, the selected and the later year win */
+    var size = narrow ? 11 : 12, boxes = [], label = {}, tops = Y.map(function (y) { return { year: y.year, x0: cx(y.year) - barW / 2, x1: cx(y.year) + barW / 2, top: yOf(y.sum) }; });
+    Y.slice().reverse().sort(function (a, b) { return (b.year === sel) - (a.year === sel); }).forEach(function (y) {
+      var t = y.partial ? (colW >= 62 ? 'Part year' : '') : y.changePct === null ? '' : pctSign(y.changePct, colW < 46);
+      if (!t) return;
+      var w = t.length * size * 0.58, c = clamp(cx(y.year), left + w / 2, W - w / 2), by = yOf(y.sum) - 7, b = { x0: c - w / 2, x1: c + w / 2, y0: by - size, y1: by + 2 };
+      if (boxes.some(function (q) { return b.x0 < q.x1 + 1 && b.x1 > q.x0 - 1 && b.y0 < q.y1 && b.y1 > q.y0; })) return;
+      if (tops.some(function (r) { return r.year !== y.year && r.x1 > b.x0 && r.x0 < b.x1 && r.top < b.y1; })) return;
+      boxes.push(b);
+      label[y.year] = '<text class="mc-val mc-halo' + (y.partial ? ' mc-val2' : '') + '" font-size="' + size + '" x="' + N(c) + '" y="' + N(by) + '" text-anchor="middle" data-x0="' + N(b.x0) + '" data-x1="' + N(b.x1) + '" data-y0="' + N(b.y0) + '" data-y1="' + N(b.y1) + '">' + esc(t) + '</text>';
+    });
+
+    var anyPart = false, hasShares = false;
     Y.forEach(function (y) {
-      var x = cx(y.year) - barW / 2, segs = [{ k: 'base', v: y.base, cls: 'mc-b-base' }, { k: 'cash', v: y.bonusCash, cls: 'mc-b-cash' }, { k: 'shares', v: y.bonusShares, cls: 'mc-b-shares', fill: 'url(#' + hid + ')' }].filter(function (s) { return s.v > 0; });
-      var cum = 0, g = '';
+      var x = cx(y.year) - barW / 2, cum = 0, g = '', on = y.year === sel;
+      var segs = [{ v: y.base, cls: 'mc-b-base' }, { v: y.bonusCash, cls: 'mc-b-cash' }, { v: y.bonusShares, cls: 'mc-b-shares', fill: 'url(#' + hid + ')' }].filter(function (s) { return s.v > 0; });
       if (y.partial) anyPart = true;
       if (y.bonusShares > 0) hasShares = true;
       segs.forEach(function (s, q) {
-        var yb = y1(cum), yt = y1(cum + s.v), top = q === segs.length - 1;
+        var yb = yOf(cum), yt = yOf(cum + s.v), top = q === segs.length - 1;
         if (yb - yt < 1) yt = yb - 1;
         if (!top && yb - yt > 3) yt += 2;
-        var h = yb - yt, cls = 'mc-seg ' + s.cls + (y.partial ? ' mc-partial' : '');
-        g += top ? '<path class="' + cls + '" d="' + topRound(x, yt, barW, h, 4) + '"' + (s.fill ? ' fill="' + esc(s.fill) + '"' : '') + '/>' :
-          '<rect class="' + cls + '" x="' + N(x) + '" y="' + N(yt) + '" width="' + N(barW) + '" height="' + N(h) + '"' + (s.fill ? ' fill="' + esc(s.fill) + '"' : '') + '/>';
+        var h = yb - yt, cls = 'mc-seg ' + s.cls + (y.partial ? ' mc-partial' : ''), fill = s.fill ? ' fill="' + esc(s.fill) + '"' : '';
+        g += top ? '<path class="' + cls + '" d="' + topRound(x, yt, barW, h, 4) + '"' + fill + '/>' : '<rect class="' + cls + '" x="' + N(x) + '" y="' + N(yt) + '" width="' + N(barW) + '" height="' + N(h) + '"' + fill + '/>';
         cum += s.v;
       });
-      var tt = String(y.year) + (y.partial ? ' \u00b7 Part year' : '') + ' \u00b7 Base ' + money(y.base) + (y.bonusCash ? ' \u00b7 Bonus in cash ' + money(y.bonusCash) : '') + (y.bonusShares ? ' \u00b7 Bonus in shares ' + money(y.bonusShares) : '') + ' \u00b7 Total ' + money(y.sum);
-      body += '<g class="mc-bar" data-year="' + esc(y.year) + '"><title>' + esc(tt) + '</title>' + g + '</g>';
-      rects.push({ x0: x, x1: x + barW, top: y1(y.sum), year: y.year });
+      var say = y.year + (y.partial ? ', part year' : '') + ': total pay ' + money(y.sum) + (y.changePct === null ? '' : ', ' + (y.changePct === 0 ? 'no change' : (y.changePct > 0 ? 'up ' : 'down ') + Math.abs(y.changePct) + '%'));
+      body += '<g class="mc-bar' + (on ? ' mc-sel' : '') + '" data-year="' + esc(y.year) + '" role="button" tabindex="' + (on ? 0 : -1) + '" aria-pressed="' + on + '" aria-label="' + esc(say) + '"><title>' + esc(say) + '</title>' +
+        '<rect class="mc-col" x="' + N(cx(y.year) - colW / 2) + '" y="' + N(plotTop - 20) + '" width="' + N(colW) + '" height="' + N(plotH + 46) + '" rx="8"/><g class="mc-segs">' + g + '</g>' + (label[y.year] || '') + '</g>';
     });
 
-    /* labels: first, latest, highest only */
-    var hiY = Y[0];
-    Y.forEach(function (y) { if (y.sum > hiY.sum) hiY = y; });
-    var want = [Y[Y.length - 1], hiY, Y[0]], chosen = [], boxes = [];
-    want.forEach(function (y) { if (chosen.indexOf(y) < 0) chosen.push(y); });
-    chosen.forEach(function (y) {
-      var lines = [money(y.sum, { short: true })];
-      if (y.partial) lines.push('Part year');
-      var w = Math.max.apply(null, lines.map(function (t) { return tw(t, 12); })) + 2, h = lines.length * 14;
-      var c = clamp(cx(y.year), left + w / 2, W - 4 - w / 2), by = y1(y.sum) - 6, tries = 0, moved = true;
-      while (moved && tries++ < 6) {
-        moved = false;
-        rects.forEach(function (r) {
-          if (r.year === y.year) return;
-          if (r.x1 > c - w / 2 && r.x0 < c + w / 2 && r.top < by + 2) { by = r.top - 6; moved = true; }
-        });
-      }
-      var box = { x0: c - w / 2, x1: c + w / 2, y0: by - h + 2, y1: by + 2 };
-      if (box.y0 < barsTop - 4) return;
-      for (var q = 0; q < boxes.length; q++) { var b = boxes[q]; if (box.x0 < b.x1 + 4 && box.x1 > b.x0 - 4 && box.y0 < b.y1 && box.y1 > b.y0) return; }
-      boxes.push(box);
-      lines.forEach(function (t, q2) {
-        body += '<text class="mc-val mc-halo' + (q2 ? ' mc-val2' : '') + '" x="' + N(c) + '" y="' + N(by - (lines.length - 1 - q2) * 14) + '" text-anchor="middle" data-x0="' + N(box.x0) + '" data-x1="' + N(box.x1) + '">' + esc(t) + '</text>';
-      });
+    /* years: two digits when four do not fit under every bar */
+    var two = colW < 36 && colW >= 22;
+    pickLabels(Y.map(function (y) { return { x: cx(y.year), text: two ? '\u2019' + String(y.year).slice(2) : String(y.year), idx: y.year }; }), two ? 1 : 6, false, 2, W - 2).forEach(function (b) {
+      body += '<text class="mc-ax' + (b.idx === sel ? ' mc-ax-on' : '') + '" pointer-events="none" x="' + N(b.x) + '" y="' + N(plotBottom + 19) + '" text-anchor="middle">' + esc(b.text) + '</text>';
     });
-
-    /* monthly base steps */
-    body += '<text class="mc-cap" x="' + N(left) + '" y="' + N(cap2Y) + '">Monthly base pay</text>';
-    tk2.forEach(function (t, k) {
-      var y = y2(t);
-      body += '<line class="mc-gl' + (t === 0 ? ' mc-zero' : '') + '" x1="' + N(left) + '" y1="' + N(y) + '" x2="' + N(W - right) + '" y2="' + N(y) + '"/><text class="mc-ax" x="' + N(left - 8) + '" y="' + N(y + 4) + '" text-anchor="end">' + esc(lab2[k]) + '</text>';
-    });
-    var stepPath = '', area = '', prev = null;
-    segList.forEach(function (g) {
-      var y = y2(g.s.monthly), xb = Math.max(g.xb, g.xa + 1);
-      if (prev && Math.abs(prev.xb - g.xa) < 1.5) { stepPath += ' L' + P(g.xa, y) + ' L' + P(xb, y); area += ' L' + P(g.xa, y) + ' L' + P(xb, y); }
-      else {
-        if (prev) area += ' L' + P(prev.xb, stBottom) + ' Z';
-        stepPath += ' M' + P(g.xa, y) + ' L' + P(xb, y);
-        area += ' M' + P(g.xa, stBottom) + ' L' + P(g.xa, y) + ' L' + P(xb, y);
-      }
-      prev = { xb: xb };
-    });
-    if (prev) area += ' L' + P(prev.xb, stBottom) + ' Z';
-    if (segList.length) body += '<path class="mc-a-step" d="' + area + '"/><path class="mc-l-step" d="' + stepPath + '"/>';
-    /* role names where the title changes */
-    roles.forEach(function (g) {
-      if (!g.text) return;
-      var ty = stTop - 4 - (g.row ? 0 : rolesH - 18), ly = g.row || rolesH === 18 ? stTop - 2 : ty + 3;
-      body += '<line class="mc-role-tick" x1="' + N(g.xa) + '" y1="' + N(ty - 12) + '" x2="' + N(g.xa) + '" y2="' + N(ly) + '"/><text class="mc-role" x="' + N(g.tx) + '" y="' + N(ty) + '" data-row="' + g.row + '" data-x0="' + N(g.tx) + '" data-x1="' + N(g.tx + tw(g.text, 12)) + '"><title>' + esc(g.s.title) + '</title>' + esc(g.text) + '</text>';
-    });
-    /* shared year axis */
-    var cands = Y.map(function (y) { return { x: cx(y.year), text: String(y.year), idx: y.year }; });
-    var yl = pickLabels(cands, 10, false, 2, W - 2);
-    yl.forEach(function (b) {
-      body += '<line class="mc-tickm" x1="' + N(b.x) + '" y1="' + N(stBottom) + '" x2="' + N(b.x) + '" y2="' + N(stBottom + 4) + '"/><text class="mc-ax" x="' + N(b.x) + '" y="' + N(axisY) + '" text-anchor="middle">' + esc(b.text) + '</text>';
-    });
-
-    var items = [{ kind: 'box', cls: 'mc-b-base', label: 'Base pay' }, { kind: 'box', cls: 'mc-b-cash', label: 'Bonus in cash' }];
+    var items = [{ kind: 'box', cls: 'mc-b-base', label: 'Base pay' }, { kind: 'box', cls: 'mc-b-cash', label: hasShares ? 'Bonus in cash' : 'Bonus' }];
     if (hasShares) items.push({ kind: 'box', cls: 'mc-b-shares', fill: 'url(#' + hid + ')', label: 'Bonus in shares' });
     if (anyPart) items.push({ kind: 'box', cls: 'mc-b-base mc-partial', label: 'Part year' });
-    var legY = axisY + 14, lg = legend(items, left, W - right, legY), H = legY + lg.h + 4;
-
-    var lastY = Y[Y.length - 1];
-    var desc = 'Pay for each year from ' + first + ' to ' + last + '. ' + last + (lastY.partial ? ' (part year)' : '') + ': base ' + money(lastY.base) + ', bonus ' + money(lastY.bonusCash + lastY.bonusShares) + '. A table of the same figures is available.';
-    var svg = svgOpen(W, H, 'mc-salary', 'Pay by year', desc, ' data-y0="' + N(barsTop) + '" data-y1="' + N(stBottom) + '"') +
-      '<rect class="mc-hit" x="' + N(left) + '" y="' + N(barsTop) + '" width="' + N(plotW) + '" height="' + N(stBottom - barsTop) + '"/>' + body + lg.html + '</svg>';
+    var legY = plotBottom + 32, lg = legend(items, left, W - right, legY), H = legY + lg.h + 4;
+    var svg = svgOpen(W, H, 'mc-salary', 'Pay by year', 'Pay for each year from ' + first + ' to ' + last + '. Choose a year to compare it with the year before. A table of the same figures is available.', '').replace('role="img" tabindex="0"', 'role="group"') + body + lg.html + '</svg>';
     return { svg: svg, W: W, H: H, years: Y.map(function (y) { return { year: y.year, x: Math.round(cx(y.year) * 10) / 10 }; }) };
   }
 
@@ -617,12 +531,9 @@
     var ticks = niceTicks(lo, hi, 4), dmin = ticks[0], dmax = ticks[ticks.length - 1];
     var labs = ticks.map(function (t) { return String(Math.round(t * 10) / 10); }), maxLab = 0;
     labs.forEach(function (t) { maxLab = Math.max(maxLab, t.length); });
-    var left = Math.max(36, Math.ceil(maxLab * 7.2) + 14), right = 14, plotW = W - left - right, hw = hasFc ? plotW / 2 : plotW, mid0 = left + hw;
+    var left = Math.max(36, Math.ceil(maxLab * 7.2) + 14), right = 14, plotW = W - left - right;
     var plotTop = 12, plotH = narrow ? 200 : 260, plotBottom = plotTop + plotH;
-    function xOf(m) {
-      if (m <= hEnd) return hEnd === h0 ? (hasFc ? mid0 : left + plotW / 2) : left + (m - h0) / (hEnd - h0) * hw;
-      return fcEnd <= hEnd ? mid0 : mid0 + (m - hEnd) / (fcEnd - hEnd) * (plotW - hw);
-    }
+    function xOf(m) { return fcEnd === h0 ? left + plotW / 2 : left + (m - h0) / (fcEnd - h0) * plotW; }
     function yOf(v) { return plotTop + (dmax - clamp(v, dmin, dmax)) / (dmax - dmin) * plotH; }
     function runsOf(arr, idxs) {
       var out = [], cur = null;
@@ -661,7 +572,7 @@
     if (sav) body += drawLine(sav, 'mc-l-save');
     body += drawLine(net, 'mc-l-net');
     var tx = xOf(hEnd);
-    body += '<line class="mc-today" x1="' + N(tx) + '" y1="' + N(plotTop) + '" x2="' + N(tx) + '" y2="' + N(plotBottom) + '"/>';
+    if (hasFc) body += '<line class="mc-today" x1="' + N(tx) + '" y1="' + N(plotTop) + '" x2="' + N(tx) + '" y2="' + N(plotBottom) + '"/>';
     var span = fcEnd - h0, cands = [], seen = {};
     function addC(m) { if (seen[m]) return; seen[m] = 1; cands.push({ x: xOf(m), text: m === h0 || m === fcEnd ? fmtMonth(m) : span > 60 ? String(Math.floor(m / 12)) : fmtMonth(m), idx: m }); }
     addC(h0);
@@ -881,5 +792,5 @@
     };
   }
 
-  return { overview: overview, propertyBar: propertyBar, salary: salary, shared: shared, table: table, money: money, attachReadout: attachReadout, esc: esc, niceTicks: niceTicks };
+  return { overview: overview, mix: mix, propertyBar: propertyBar, salary: salary, shared: shared, table: table, money: money, attachReadout: attachReadout, esc: esc, niceTicks: niceTicks };
 });

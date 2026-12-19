@@ -399,7 +399,7 @@
     });
     if (!isMonth(now)) return out;
     var nowIdx = mIdx(now), nowYear = Math.floor(nowIdx / 12), years = new Map();
-    function year(y) { if (!years.has(y)) years.set(y, { year: y, base: 0, bonusCash: 0, bonusShares: 0, total: 0, partial: false, changePct: null }); return years.get(y); }
+    function year(y) { if (!years.has(y)) years.set(y, { year: y, base: 0, bonusCash: 0, bonusShares: 0, total: 0, partial: false, changePct: null, baseChangePct: null, bonusChangePct: null }); return years.get(y); }
     var firstIdx = recs.length ? mIdx(recs[0].from) : null, k = 0;
     if (firstIdx !== null) {
       for (var i = firstIdx; i <= nowIdx; i++) {
@@ -420,7 +420,9 @@
     });
     list.forEach(function (y, i) {
       var prev = i > 0 && list[i - 1].year === y.year - 1 ? list[i - 1] : null;
-      if (prev && !prev.partial && !y.partial && prev.total > 0) y.changePct = round1((y.total - prev.total) / prev.total * 100);
+      if (!prev || prev.partial || y.partial) return;
+      function pct(a, b) { return a > 0 ? round1((b - a) / a * 100) : null; }
+      y.changePct = pct(prev.total, y.total); y.baseChangePct = pct(prev.base, y.base); y.bonusChangePct = pct(prev.bonusCash + prev.bonusShares, y.bonusCash + y.bonusShares);
     });
     out.years = list;
     return out;

@@ -23,7 +23,7 @@ const VIEWS = {
   life:{label:'Life', icon:'sun', eyebrow:'Life journey', chart:'Life lifeline chart', ph:'Bought our first home',
     order:['home','car','family','travel','learning','milestone','win','setback'],
     chips:[['home','home','homes','home'],['car','car','cars','car'],['travel','trip','trips','plane']]},
-  both:{label:'Both', icon:'layers', eyebrow:'Career and life together', chart:'Career and life lifeline chart', ph:'', order:[], chips:[]}
+  both:{label:'All', icon:'layers', eyebrow:'Career and life together', chart:'Career and life lifeline chart', ph:'', order:[], chips:[]}
 };
 const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
 const isPlanned = e => e.date > today();
@@ -36,11 +36,10 @@ const WORDS = {'5':'Career best','4':'Big high','3':'A real high','2':'Good','1'
 
 const state = {view:'career', money:false, filter:null, snapshot:false, sync:null, events:[], photos:[], meta:{}, selId:null, canEdit:false, db:null, assets:null, loaded:false, error:null, xmap:{}};
 const $ = id => document.getElementById(id);
-/* The Money tab (money.js). It is a separate area, not a fourth journey view: state.view keeps the last Career, Life or Both view. */
-const MONEY_TAB = {label:'Money', icon:'coins'};
+/* The Wealth area (money.js; 'money' in the code). It is a separate area, not a fourth journey view: state.view keeps the last All, Career or Life view. */
+const AREAS = [['journey', 'Journey'], ['money', 'Wealth']];
 const moneyOn = () => !!(window.AltitudeMoneyUI && window.AltitudeMoneyUI.available());
-const tabKeys = () => Object.keys(VIEWS).concat(moneyOn() ? ['money'] : []);
-const curTab = () => state.money ? 'money' : state.view;
+const tabKeys = () => ['both', 'career', 'life'];
 /* While a dialog is open, the page behind it (.wrap) is inert, so keyboard focus stays in the dialog. */
 const OVERLAYS = ['editor','metaEditor','shareSheet','photoEditor','settings','moSheet','lb'];
 function syncInert(){ const open = OVERLAYS.some(id => !$(id).hidden); document.querySelector('.wrap').inert = open; $('undoBar').inert = open; undoClock(); }
@@ -138,9 +137,12 @@ function photoImg(p, alt){
 /* ---------- views ---------- */
 function renderTabs(){
   const box = $('tabs'); box.replaceChildren();
-  box.classList.toggle('mo-four', moneyOn());
-  tabKeys().forEach(k => { const V = k === 'money' ? MONEY_TAB : VIEWS[k], sel = k === curTab(); box.append(h('button', {class:'tab', type:'button', role:'tab', id:'tab-' + k, 'aria-selected':String(sel), tabindex:sel ? '0' : '-1', onclick:() => setView(k)}, icon(V.icon, 18), V.label)); });
+  tabKeys().forEach(k => { const V = VIEWS[k], sel = k === state.view; box.append(h('button', {class:'tab', type:'button', role:'tab', id:'tab-' + k, 'aria-selected':String(sel), tabindex:sel ? '0' : '-1', onclick:() => setView(k)}, V.label)); });
+  const ar = $('areas'), on = moneyOn(), had = ar.contains(document.activeElement); ar.hidden = !on; ar.replaceChildren();   // one area alone needs no switch
+  if (on) AREAS.forEach(([k, label]) => { const sel = (k === 'money') === !!state.money; ar.append(h('button', {class:'area', type:'button', role:'tab', id:'area-' + k, 'aria-selected':String(sel), tabindex:sel ? '0' : '-1', onclick:() => setArea(k)}, label)); });
+  if (had && on) $('area-' + (state.money ? 'money' : 'journey')).focus();
 }
+function setArea(k){ if (k === 'money') setView('money'); else if (state.money) { state.money = false; renderAll(); centerOn(state.selId, 'auto'); } }
 function setView(k, fromHash){
   if (k === 'money') { if (!moneyOn() || state.money) return; state.money = true; state.filter = null; renderAll(); return; }
   if (!VIEWS[k] || (k === state.view && !state.money)) return;
@@ -154,7 +156,8 @@ function setView(k, fromHash){
 function renderHead(){
   const m = state.meta || {}, V = VIEWS[state.view], evs = sorted(), mo = state.money && moneyOn();
   $('title').textContent = m.title || 'My journey';
-  $('eyebrow').textContent = mo ? 'Money' : eyebrowFor(evs);
+  $('eyebrow').textContent = eyebrowFor(evs);
+  $('journeyBar').hidden = $('headText').hidden = mo;
   $('chartH').textContent = V.chart;
   const sub = $('subtitle'); sub.textContent = m.subtitle || ''; sub.hidden = !m.subtitle;
   $('btnAdd').hidden = mo || !state.canEdit; $('btnMeta').hidden = mo || !state.canEdit;
@@ -186,7 +189,7 @@ function renderBanner(){
   const b = $('banner'), has = state.events.some(e => e.sample && inView(e));
   b.hidden = !has; if (!has) return;
   b.replaceChildren(...[
-    h('span', null, state.canEdit ? 'These are example moments. Add your own with “Add a moment”.' : 'These are example moments.'),
+    h('span', null, state.canEdit ? 'These are example moments. Add your own with “Add moment”.' : 'These are example moments.'),
     state.canEdit ? h('button', {class:'btn small', type:'button', onclick:clearExamples}, confirmClear ? 'Tap again to remove all examples' : 'Remove examples') : null,
     examplesMsg ? h('span', {class:'status', role:'status'}, examplesMsg) : null
   ].filter(Boolean));   // replaceChildren would print an empty slot as "null"
@@ -233,7 +236,7 @@ function segPath(pts, a, b){
    do not fit with the minimum gap. Inside a segment each marker stays near its date: a forward pass pushes markers
    right where they crowd, a backward pass pulls them back from the segment's right edge. Every marker therefore stays
    inside its own segment: past moments never pass Today and planned ones never come before it.
-   Pure (no DOM): groups is a list of lists of {id, t, planned}, each list spaced on its own (Career and Life in Both).
+   Pure (no DOM): groups is a list of lists of {id, t, planned}, each list spaced on its own (Career and Life in All).
    start <= now < end is expected. */
 function layoutAxis(o){
   const {groups, start, end, now, gap, cw, padL, padR} = o, minPpy = o.minPpy || 56, years = end - start;
@@ -485,7 +488,7 @@ function renderPhotos(){
   const sec = $('photoSec'), box = $('collage'), list = sortedPhotos();
   const canAdd = state.canEdit && !!state.assets && !!state.db && state.view !== 'both';
   sec.hidden = !state.loaded || !!state.error || (!list.length && !canAdd);
-  $('photoActions').hidden = !canAdd;
+  $('photoActions').hidden = !canAdd; $('btnPhotos').hidden = !list.length;   // with no photos yet, the panel below has the button
   $('photoNote').textContent = state.view === 'both' && state.canEdit ? 'Showing photos from both journeys. Switch to Career or Life to add new ones.' : !list.length ? '' : state.canEdit ? 'Tap a photo to see it larger. Tap the pencil to write or change its caption.' : 'Tap a photo to see it larger.';
   box.replaceChildren();
   if (sec.hidden) return;
@@ -579,7 +582,7 @@ function openEditor(id){
   ed.id = id || null; ed.track = e ? e.track : (state.view === 'both' ? 'career' : state.view);
   ed.confirmDel = false; ed.busy = false; ed.from = document.activeElement;
   const now = new Date(), p = (e && parse(e.date)) || {y:now.getFullYear(), m:now.getMonth()+1};
-  $('edHead').textContent = e ? 'Edit moment' : 'Add a moment';
+  $('edHead').textContent = e ? 'Edit moment' : 'Add moment';
   $('edTrackField').hidden = !(state.view === 'both' && !e);
   $('etr-' + ed.track).checked = true;
   buildTypeGrid(ed.track, e ? e.type : null);
@@ -1154,7 +1157,7 @@ function undoRender(){
   btn.hidden = !(c && c.mode === 'offer'); $('undoX').hidden = !c;
   if (had && (!c || (onBtn && btn.hidden))) {   // the button that had focus is gone: put focus somewhere visible
     undo.focus = false;
-    const t = $('tab-' + curTab());
+    const t = $(state.money ? 'area-money' : 'tab-' + state.view);
     if (t && !document.querySelector('.wrap').inert) t.focus({preventScroll:true});
   }
 }
@@ -1277,8 +1280,12 @@ function bind(){
   });
   $('tabs').addEventListener('keydown', ev => {
     if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
-    const ks = tabKeys(), i = ks.indexOf(curTab()), k = ks[(i + (ev.key === 'ArrowRight' ? 1 : ks.length - 1)) % ks.length];
+    const ks = tabKeys(), i = ks.indexOf(state.view), k = ks[(i + (ev.key === 'ArrowRight' ? 1 : ks.length - 1)) % ks.length];
     ev.preventDefault(); setView(k); $('tab-' + k).focus();
+  });
+  $('areas').addEventListener('keydown', ev => {
+    if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+    ev.preventDefault(); const k = state.money ? 'journey' : 'money'; setArea(k); const t = $('area-' + k); if (t) t.focus();
   });
   window.addEventListener('hashchange', () => { const v = viewFromHash(); if (v) setView(v, true); });
   let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(renderChart, 150); });

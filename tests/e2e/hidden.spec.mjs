@@ -7,6 +7,6 @@ test.describe('hidden attribute', () => {
     for (const id of ['editor', 'metaEditor', 'shareSheet', 'photoEditor', 'lb']) {
       await expect(page.locator('#' + id), id).toBeHidden();
     }
-    await page.getByRole('tab', { name: 'Both' }).click({ timeout: 2000 });
+    await page.getByRole('tab', { name: 'All', exact: true }).click({ timeout: 2000 });
   });
 });

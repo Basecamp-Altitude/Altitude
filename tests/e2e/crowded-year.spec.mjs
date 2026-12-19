@@ -149,7 +149,7 @@ test.describe('edge cases (real clock)', () => {
     test.use({ seed: seedOf(events) });
     test('each journey is spaced on its own', async ({ page }) => {
       await openApp(page);
-      await page.getByRole('tab', { name: 'Both' }).click();
+      await page.getByRole('tab', { name: 'All', exact: true }).click();
       await expect(page.locator('.mk')).toHaveCount(events.length);
       expectSound(await geom(page), events, { nowMonth: NOW_REAL, gap: 26, both: true });
     });
@@ -174,13 +174,13 @@ for (const [name, iso, nowMonth] of CLOCKS) {
       ...many(4, () => next), ev(mon(1, 8)), ev(mon(1, 8)),    // planned
     ];
     test.use({ seed: seedOf(events) });
-    for (const view of ['Career', 'Both']) {
+    for (const view of ['Career', 'All']) {
       test(`${view}: past left of Today, planned right of it, in year, gap and order`, async ({ page }) => {
         await page.clock.setFixedTime(new Date(iso));
         await openApp(page);
-        if (view === 'Both') await page.getByRole('tab', { name: 'Both' }).click();
+        if (view === 'All') await page.getByRole('tab', { name: 'All', exact: true }).click();
         await expect(page.locator('.mk')).toHaveCount(events.length);
-        expectSound(await geom(page), events, { nowMonth, gap: view === 'Both' ? 26 : 42 });
+        expectSound(await geom(page), events, { nowMonth, gap: view === 'All' ? 26 : 42 });
       });
     }
   });
@@ -200,9 +200,9 @@ test.describe('a moment in the current month', () => {
 test.describe('the selected moment always has a label', () => {
   const events = [...many(30, i => '2022-' + String((i % 12) + 1).padStart(2, '0'), i => ({ score: (i % 9) - 4 })), ...many(10, () => '2022-07', { score: 4 })];
   test.use({ seed: seedOf(events) });
-  test('in a crowded chart, in Career and in Both', async ({ page }) => {
+  test('in a crowded chart, in Career and in All', async ({ page }) => {
     await openApp(page);
-    for (const view of ['Career', 'Both']) {
+    for (const view of ['Career', 'All']) {
       await page.getByRole('tab', { name: view }).click();
       const ids = await page.locator('.mk').evaluateAll(gs => gs.map(g => g.dataset.id));
       for (const id of ids.filter((_, i) => i % 4 === 0)) {
