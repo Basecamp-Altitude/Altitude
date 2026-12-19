@@ -302,6 +302,14 @@ input[type=file]{font-size:14px}
 #lbPrev{left:max(12px,env(safe-area-inset-left,0px));top:50%}
 #lbNext{right:max(12px,env(safe-area-inset-right,0px));top:50%}
 #lbEdit{top:max(16px,env(safe-area-inset-top,0px));left:max(16px,env(safe-area-inset-left,0px));width:auto;padding:0 18px;border-radius:24px;display:flex;align-items:center;gap:8px;font-size:14px}
+/* undo bar: a small notice at the bottom after a delete. It sits below the dialogs (z-index 50). When idle it has no size. */
+.undo{position:fixed;z-index:40;left:max(16px,env(safe-area-inset-left,0px));right:max(16px,env(safe-area-inset-right,0px));bottom:max(16px,env(safe-area-inset-bottom,0px));display:flex;justify-content:center;pointer-events:none}
+.undo-card{display:flex;align-items:center;gap:8px;width:100%;max-width:480px;min-width:0}
+.undo-card.on{pointer-events:auto;padding:6px 6px 6px 16px;background:var(--surface);color:var(--ink);border:1px solid var(--line-strong);border-radius:12px;box-shadow:var(--shadow)}
+.undo-msg{flex:1 1 auto;min-width:0;font-size:14px;overflow-wrap:anywhere}
+.undo-card .btn{flex:none;color:var(--up);font-weight:600}
+@media (prefers-reduced-motion:no-preference){.undo-card.on{animation:undo-in .18s ease-out}}
+@keyframes undo-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 </style>
 
@@ -387,6 +395,14 @@ input[type=file]{font-size:14px}
     <ol class="list" id="list"></ol>
   </section>
 
+</div>
+
+<div class="undo" id="undoBar">
+  <div class="undo-card" id="undoCard">
+    <span class="undo-msg" id="undoMsg" role="status"></span>
+    <button type="button" class="btn" id="undoBtn" hidden>Undo</button>
+    <button type="button" class="icon-btn" id="undoX" aria-label="Dismiss" hidden><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg></button>
+  </div>
 </div>
 
 <div class="overlay" id="editor" hidden>

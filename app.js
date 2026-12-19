@@ -38,7 +38,7 @@ const state = {view:'career', filter:null, snapshot:false, sync:null, events:[],
 const $ = id => document.getElementById(id);
 /* While a dialog is open, the page behind it (.wrap) is inert, so keyboard focus stays in the dialog. */
 const OVERLAYS = ['editor','metaEditor','shareSheet','photoEditor','settings','lb'];
-function syncInert(){ document.querySelector('.wrap').inert = OVERLAYS.some(id => !$(id).hidden); }
+function syncInert(){ const open = OVERLAYS.some(id => !$(id).hidden); document.querySelector('.wrap').inert = open; $('undoBar').inert = open; undoClock(); }
 const reduce = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 function h(tag, attrs, ...kids){
@@ -187,9 +187,13 @@ async function clearExamples(){
   if (!confirmClear) { confirmClear = true; renderBanner(); setTimeout(() => { confirmClear = false; renderBanner(); }, 4000); return; }
   confirmClear = false; examplesMsg = '';
   let failed = 0;
-  for (const e of state.events.filter(e => e.sample && inView(e))) { try { await state.db.doc('events/' + e.id).delete(); } catch (err) { failed++; } }
+  const list = state.events.filter(e => e.sample && inView(e)), raw = rawDocs('events', list.map(e => e.id)), kept = [];
+  for (const e of list) {
+    try { await state.db.doc('events/' + e.id).delete(); if (raw.has(e.id)) kept.push({path:'events/' + e.id, doc:raw.get(e.id)}); } catch (err) { failed++; }
+  }
   if (failed) examplesMsg = failed === 1 ? '1 example could not be removed. Try again.' : failed + ' examples could not be removed. Try again.';
   renderBanner();
+  if (kept.length) undoOffer({msg:kept.length === 1 ? '1 example removed.' : kept.length + ' examples removed.', items:kept});
 }
 function setFilter(k){ state.filter = (k && state.filter !== k) ? k : null; renderLegend(); renderChart(); renderList(); }
 function renderLegend(){
@@ -582,7 +586,8 @@ function openEditor(id){
   $('editor').hidden = false; syncInert();
   $('edName').focus();
 }
-async function dropAssets(ids){ for (const id of ids) { forgetPhotoUrl(id); try { await state.assets.delete(id); } catch (e) {} } }
+/* Deletes picture files. Returns the ids that could not be deleted. */
+async function dropAssets(ids){ const failed = []; for (const id of ids) { forgetPhotoUrl(id); try { await state.assets.delete(id); } catch (e) { failed.push(id); } } return failed; }
 function closeEditor(){
   $('editor').hidden = true; syncInert();
   if (ed.from && ed.from.focus && document.contains(ed.from)) ed.from.focus();
@@ -626,9 +631,11 @@ async function deleteEvent(){
   if (!ed.id) return;
   if (!ed.confirmDel) { ed.confirmDel = true; $('edDelete').textContent = 'Tap again to delete'; setTimeout(() => { ed.confirmDel = false; $('edDelete').textContent = 'Delete'; }, 4000); return; }
   ed.busy = true;
-  try { await state.db.doc('events/' + ed.id).delete(); }
+  const id = ed.id, raw = rawDocs('events', [id]).get(id);
+  try { await state.db.doc('events/' + id).delete(); }
   catch (err) { ed.busy = false; setStatus('edStatus', 'Could not delete. Try again.'); return; }
   ed.busy = false; closeEditor();
+  if (raw) undoOffer({msg:'Moment deleted.', items:[{path:'events/' + id, doc:raw}], selId:id});
 }
 /* photo collage */
 const pe = {id:null, busy:false, confirmDel:false, from:null, seq:0};
@@ -697,11 +704,14 @@ async function movePhoto(dir){
 async function deletePhoto(){
   if (!pe.id || pe.busy) return;
   if (!pe.confirmDel) { pe.confirmDel = true; $('pDelete').textContent = 'Tap again to delete'; setTimeout(() => { pe.confirmDel = false; $('pDelete').textContent = 'Delete photo'; }, 4000); return; }
-  const p = state.photos.find(x => x.id === pe.id); pe.busy = true;
-  try { await state.db.doc('photos/' + pe.id).delete(); }
-  catch (err) { pe.busy = false; setStatus('pStatus', 'Could not delete. Try again.'); return; }
-  if (p && p.assetId && state.assets) await dropAssets([p.assetId]);
+  const id = pe.id, p = state.photos.find(x => x.id === id), raw = rawDocs('photos', [id]).get(id); pe.busy = true;
+  const file = p && p.assetId && state.assets ? p.assetId : '';
+  if (raw && file) addPendingDrop(file);     // written first: if the app closes during the Undo window, the next start deletes the file
+  try { await state.db.doc('photos/' + id).delete(); }
+  catch (err) { if (raw && file) removePendingDrop(file); pe.busy = false; setStatus('pStatus', 'Could not delete. Try again.'); return; }
+  if (!raw && file) await dropAssets([file]);   // no raw copy to restore from: delete as before, no Undo
   pe.busy = false; closePhotoEditor();
+  if (raw) undoOffer({msg:'Photo deleted.', items:[{path:'photos/' + id, doc:raw}], assetId:file});
 }
 
 /* share and export */
@@ -1055,6 +1065,135 @@ async function runRestore(mode){
   stt.busy = false; $('stMerge').disabled = false; $('stReplace').disabled = false;
 }
 
+/* ---------- undo after delete ---------- */
+/* After a delete, a small bar offers Undo for 10 seconds. It never shows a title: it can be on screen while the page is shared.
+   The countdown stops while the pointer or keyboard focus is on the bar, while a dialog is open and while the page is hidden. */
+const UNDO_MS = 10000, UNDO_MIN_LEFT = 3000, UNDO_DONE_MS = 3000;
+const DROPS_KEY = 'altitude-pending-drops-v1', DROPS_MAX = 200, DROP_AGE_MS = 120000;
+const undo = {cur:null, timer:null, left:0, since:0, wasHeld:false, hover:false, focus:false, photosReady:false, dropsTimer:null, dropsBusy:false, dropsAgain:false};
+
+/* The raw stored documents (unknown fields included), taken from the backup export and copied without their id. */
+function rawDocs(coll, ids){
+  const out = new Map();
+  try {
+    const all = state.db.exportAll(), list = all && Array.isArray(all[coll]) ? all[coll] : [];
+    for (const d of list) {
+      if (!d || typeof d !== 'object' || typeof d.id !== 'string' || ids.indexOf(d.id) < 0) continue;
+      const doc = Object.assign({}, d); delete doc.id; out.set(d.id, doc);
+    }
+  } catch (e) {}
+  return out;
+}
+
+/* Picture files waiting to be deleted: kept in localStorage so a closed app does not leave them in the repo for ever. */
+function readDrops(){
+  try {
+    const a = JSON.parse(localStorage.getItem(DROPS_KEY));
+    if (!Array.isArray(a)) return [];
+    return a.slice(0, DROPS_MAX).filter(x => x && typeof x === 'object' && typeof x.assetId === 'string' && ID_OK.test(x.assetId) && typeof x.at === 'number' && isFinite(x.at)).map(x => ({assetId:x.assetId, at:x.at}));
+  } catch (e) { return []; }
+}
+function writeDrops(list){
+  try { if (list.length) localStorage.setItem(DROPS_KEY, JSON.stringify(list.slice(-DROPS_MAX))); else localStorage.removeItem(DROPS_KEY); } catch (e) {}
+}
+function addPendingDrop(id){ writeDrops(readDrops().filter(x => x.assetId !== id).concat({assetId:id, at:Date.now()})); }
+function removePendingDrop(id){ const l = readDrops(), n = l.filter(x => x.assetId !== id); if (n.length !== l.length) writeDrops(n); }
+/* Deletes a picture file that no photo uses any more. The entry stays if the file could not be deleted. */
+async function settleDrop(id){
+  if (!undo.photosReady || !state.assets) return;
+  if (state.photos.some(p => p.assetId === id)) { removePendingDrop(id); return; }
+  const failed = await dropAssets([id]);
+  if (!failed.length) removePendingDrop(id);
+}
+/* Old entries (a second tab may still offer Undo on newer ones) are settled; the page checks again when the next one reaches that age. */
+async function processDrops(){
+  clearTimeout(undo.dropsTimer); undo.dropsTimer = null;
+  if (!undo.photosReady) return;
+  if (undo.dropsBusy) { undo.dropsAgain = true; return; }
+  undo.dropsBusy = true;
+  let next = Infinity;
+  try {
+    do {
+      undo.dropsAgain = false; next = Infinity;
+      const now = Date.now();
+      for (const d of readDrops()) {
+        if (undo.cur && undo.cur.assetId === d.assetId && undo.cur.mode === 'offer') continue;   // this page's own bar still offers Undo
+        const age = now - Math.min(d.at, now);
+        if (age >= DROP_AGE_MS) await settleDrop(d.assetId); else next = Math.min(next, DROP_AGE_MS - age);
+      }
+    } while (undo.dropsAgain);
+  } catch (e) {}
+  undo.dropsBusy = false;
+  if (isFinite(next)) undo.dropsTimer = setTimeout(processDrops, next + 50);
+}
+
+const undoHeld = () => { const c = undo.cur; return !!c && (c.busy || document.hidden || OVERLAYS.some(id => !$(id).hidden) || (c.mode === 'offer' && (undo.hover || undo.focus))); };
+function undoClock(){
+  if (!undo.cur) return;
+  const now = Date.now();
+  if (undo.timer) { clearTimeout(undo.timer); undo.timer = null; undo.left -= now - undo.since; }
+  if (undoHeld()) { undo.wasHeld = true; return; }
+  if (undo.wasHeld) { undo.left = Math.max(undo.left, UNDO_MIN_LEFT); undo.wasHeld = false; }
+  undo.since = now; undo.timer = setTimeout(undoFinish, Math.max(0, undo.left));
+}
+function undoRender(){
+  const c = undo.cur, btn = $('undoBtn'), had = $('undoCard').contains(document.activeElement), onBtn = document.activeElement === btn;
+  $('undoCard').classList.toggle('on', !!c);
+  $('undoMsg').textContent = c ? c.msg : '';
+  btn.hidden = !(c && c.mode === 'offer'); $('undoX').hidden = !c;
+  if (had && (!c || (onBtn && btn.hidden))) {   // the button that had focus is gone: put focus somewhere visible
+    undo.focus = false;
+    const t = $('tab-' + state.view);
+    if (t && !document.querySelector('.wrap').inert) t.focus({preventScroll:true});
+  }
+}
+/* An offer that ends for good: its picture file can go now. */
+function undoRelease(c){ if (c && c.mode === 'offer' && c.assetId) { if (c.busy) c.closed = true; else settleDrop(c.assetId).catch(() => {}); } }
+function undoFinish(){
+  const c = undo.cur; if (!c) return;
+  clearTimeout(undo.timer); undo.timer = null; undo.wasHeld = false; undo.cur = null; undo.hover = false;
+  undoRender(); undoRelease(c);
+}
+function undoOffer(o){
+  undoRelease(undo.cur);
+  clearTimeout(undo.timer); undo.timer = null; undo.wasHeld = false; undo.left = UNDO_MS;
+  undo.cur = {msg:o.msg, items:o.items, selId:o.selId || '', assetId:o.assetId || '', mode:'offer', busy:false, closed:false, first:o.items[0]};
+  undoRender(); undoClock();
+}
+async function undoDo(){
+  const c = undo.cur;
+  if (!c || c.mode !== 'offer' || c.busy) return;
+  c.busy = true; undoClock();
+  let failed = false;
+  for (const it of c.items.slice()) {
+    try { await state.db.doc(it.path).set(it.doc); c.items.splice(c.items.indexOf(it), 1); } catch (e) { failed = true; }
+  }
+  c.busy = false;
+  if (failed) {
+    if (undo.cur === c) { c.msg = 'Could not undo. Try again.'; undo.left = UNDO_MS; undo.wasHeld = false; undoRender(); undoClock(); }
+    else processDrops();
+    return;
+  }
+  if (c.assetId) removePendingDrop(c.assetId);
+  if (c.selId) {
+    const e = norm(c.selId, c.first.doc);
+    if (parse(e.date) && inView(e)) { state.pendingSel = c.selId; select(c.selId, {reveal:true}); }
+  }
+  if (undo.cur !== c) return;
+  c.mode = 'done'; c.msg = 'Restored.'; undo.left = UNDO_DONE_MS; undo.wasHeld = false;
+  undoRender(); undoClock();
+}
+function bindUndo(){
+  $('undoBtn').addEventListener('click', undoDo);
+  $('undoX').addEventListener('click', undoFinish);
+  const card = $('undoCard');
+  card.addEventListener('pointerenter', ev => { if (ev.pointerType !== 'touch') { undo.hover = true; undoClock(); } });
+  card.addEventListener('pointerleave', () => { undo.hover = false; undoClock(); });
+  card.addEventListener('focusin', () => { undo.focus = true; undoClock(); });
+  card.addEventListener('focusout', ev => { undo.focus = card.contains(ev.relatedTarget); undoClock(); });
+  document.addEventListener('visibilitychange', undoClock);
+}
+
 /* ---------- start ---------- */
 function bind(){
   const chart = $('chart');
@@ -1131,6 +1270,7 @@ function bind(){
   });
   window.addEventListener('hashchange', () => { const v = viewFromHash(); if (v) setView(v, true); });
   let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(renderChart, 150); });
+  bindUndo();
 }
 function readSnapshot(){
   const el = $('snapshot');
@@ -1169,6 +1309,7 @@ async function init(){
     const live = new Set(state.photos.map(p => p.assetId).filter(Boolean));
     Array.from(photoUrls.keys()).forEach(id => { if (!live.has(id)) forgetPhotoUrl(id); });
     renderPhotos(); refreshOrderButtons();
+    if (!undo.photosReady) { undo.photosReady = true; processDrops(); }
   }, () => {});
   store.doc('journey/meta').onSnapshot(s => { state.meta = s.exists ? (s.data() || {}) : {}; renderHead(); }, () => {});
 }
