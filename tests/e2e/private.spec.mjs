@@ -177,6 +177,31 @@ test.describe('the hide switch', () => {
 const SECRET = { title: 'ZQtitle', story: 'ZQstory', reflection: 'ZQreflect', lesson: 'ZQlesson', people: 'ZQpeople' };
 const secretEv = (id, date, track) => mk(id, date, SECRET.title + id, 'win', 3, { track, story: SECRET.story + id, reflection: SECRET.reflection + id, lesson: SECRET.lesson + id, people: SECRET.people + id, private: true, privateAt: 9 });
 
+test.describe('a hide that arrives while the editor is open', () => {
+  test.use({ seed: { meta: {}, photos: [], events: [mk('r1', '2020-03', 'Race one', 'win', 2), mk('r2', '2021-03', 'Race two', 'win', 2, { private: true, privateAt: 5 })] } });
+
+  test('saving without touching the switch keeps the moment hidden', async ({ page }) => {
+    await openApp(page);
+    await edit(page, 'r1');
+    await expect(page.locator('#edPrivate')).not.toBeChecked();
+    await patch(page, 'r1', { private: true, privateAt: 777 });   // the other device hides it now
+    await page.locator('#edName').fill('Race one edited');
+    await save(page);
+    const d = await doc(page, 'r1');
+    expect([d.title, d.private, d.privateAt]).toEqual(['Race one edited', true, 777]);
+  });
+
+  test('a hidden moment deleted elsewhere while open comes back hidden', async ({ page }) => {
+    await openApp(page);
+    await edit(page, 'r2');
+    await page.evaluate(() => window.__store.doc('events/r2').delete());
+    await page.locator('#edName').fill('Race two edited');
+    await save(page);
+    const d = await doc(page, 'r2');
+    expect([d.title, d.private]).toEqual(['Race two edited', true]);
+  });
+});
+
 test.describe('the copied text and the share sheet', () => {
   test.use({
     seed: {

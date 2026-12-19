@@ -90,6 +90,7 @@ test.describe('remove examples', () => {
     await expect(page.locator('.mk')).toHaveCount(13);
     const btn = page.locator('#banner').getByRole('button');
     await expect(btn).toHaveText('Remove examples');
+    await expect(page.locator('#banner')).not.toContainText('null');
     await btn.click();
     await expect(btn).toHaveText('Tap again to remove all examples');
     await expect(page.locator('.mk')).toHaveCount(13);

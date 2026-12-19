@@ -177,11 +177,11 @@ let confirmClear = false, examplesMsg = '';
 function renderBanner(){
   const b = $('banner'), has = state.events.some(e => e.sample && inView(e));
   b.hidden = !has; if (!has) return;
-  b.replaceChildren(
+  b.replaceChildren(...[
     h('span', null, state.canEdit ? 'These are example moments. Add your own with “Add a moment”.' : 'These are example moments.'),
     state.canEdit ? h('button', {class:'btn small', type:'button', onclick:clearExamples}, confirmClear ? 'Tap again to remove all examples' : 'Remove examples') : null,
     examplesMsg ? h('span', {class:'status', role:'status'}, examplesMsg) : null
-  );
+  ].filter(Boolean));   // replaceChildren would print an empty slot as "null"
 }
 async function clearExamples(){
   if (!confirmClear) { confirmClear = true; renderBanner(); setTimeout(() => { confirmClear = false; renderBanner(); }, 4000); return; }
@@ -579,7 +579,7 @@ function openEditor(id){
   $('edName').value = e ? e.title : ''; $('edScore').value = String(e ? e.score : 2);
   $('edStory').value = e ? e.story : ''; $('edReflect').value = e ? e.reflection : '';
   $('edLesson').value = e ? e.lesson : ''; $('edPeople').value = e ? e.people : '';
-  $('edPrivate').checked = !!(e && e.private);
+  ed.priv0 = !!(e && e.private); $('edPrivate').checked = ed.priv0;
   $('edDelete').hidden = !e; $('edDelete').textContent = 'Delete';
   $('edSave').disabled = false; setStatus('edStatus', '');
   updateScoreOut(); updateFuture();
@@ -606,8 +606,10 @@ async function saveEvent(ev){
   const doc = {track:ed.track, lesson:$('edLesson').value.trim(), people:$('edPeople').value.trim(), date, type:chk ? chk.value : 'win', title, score:+$('edScore').value, story:$('edStory').value.trim(), reflection:$('edReflect').value.trim(),
     createdAt:(existing && existing.createdAt) || Date.now(), updatedAt:Date.now()};
   // The hide switch is written only when it differs from what is stored, with a time the store uses to merge two devices' edits.
-  const wantHidden = $('edPrivate').checked, wasHidden = !!(existing && existing.private);
-  if (wantHidden !== wasHidden) { doc.private = wantHidden; doc.privateAt = Math.max(Date.now(), (existing ? existing.privateAt : 0) + 1); }
+  // An untouched switch follows the stored value: a "hide" that synced in while this editor was open must not be undone.
+  const touched = $('edPrivate').checked !== ed.priv0, wasHidden = !!(existing && existing.private);
+  const hide = touched ? $('edPrivate').checked : existing ? wasHidden : ed.priv0;
+  if (hide !== wasHidden) { doc.private = hide; doc.privateAt = Math.max(Date.now(), (existing ? existing.privateAt : 0) + 1); }
   ed.busy = true; $('edSave').disabled = true; setStatus('edStatus', 'Saving…', true);
   try {
     const ref = state.db.doc('events/' + id);
@@ -619,7 +621,7 @@ async function saveEvent(ev){
       catch (err) {
         if (!err || err.code !== 'not_found') throw err;   // deleted on another device meanwhile: write it whole
         const full = Object.assign({}, doc);
-        if (wantHidden) { full.private = true; full.privateAt = doc.privateAt || existing.privateAt || Date.now(); }
+        if (hide) { full.private = true; full.privateAt = doc.privateAt || existing.privateAt || Date.now(); }
         await ref.set(full);
       }
     }
