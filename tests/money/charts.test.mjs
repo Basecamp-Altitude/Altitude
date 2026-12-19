@@ -219,13 +219,15 @@ test('salary: empty and odd', () => {
 
 test('property bar', () => {
   const h = C.propertyBar({ paidCash: 10000000, paidCpf: 5000000, setAside: 2500000, loan: 0, price: 100000000 });
-  assert.ok(h.includes('>$100,000<') && h.includes('>10%<') && h.includes('>$50,000<') && h.includes('>5%<') && h.includes('Set aside') && h.includes('Still to pay'));
+  assert.ok(h.includes('>$100,000<') && h.includes('>10.00%<') && h.includes('>$50,000<') && h.includes('>5.00%<') && h.includes('Set aside') && h.includes('Still to pay'));
   assert.ok(!h.includes('Bank loan'));
   assert.ok(!/ style=/.test(h) && !bad.test(h));
   assert.equal(C.propertyBar({}), '');
   assert.equal(C.propertyBar(null), '');
   assert.ok(!bad.test(C.propertyBar({ paidCash: NaN, paidCpf: -5, setAside: 'x', loan: 5, price: Infinity })));
-  assert.ok(C.propertyBar({ paidCash: 1, price: 1000000000 }).includes('&lt;1%') || C.propertyBar({ paidCash: 1, price: 1000000000 }).includes('<1%'));
+  assert.ok(C.propertyBar({ paidCash: 1, price: 1000000000 }).includes('&lt;0.01%'));
+  const part = { paidCash: 1651, paidCpf: 349, price: 10000 };   // two decimals, in the bar and in the table
+  for (const x of [C.propertyBar(part), C.table({ kind: 'property', ...part })]) assert.ok(x.includes('>16.51%<') && x.includes('>3.49%<') && x.includes('>80.00%<'));
 });
 
 test('what net worth is made of', () => {

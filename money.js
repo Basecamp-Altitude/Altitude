@@ -552,8 +552,8 @@ function viewProperty() {
   out.append(card(secHead('Payments'),
     steps.length ? h('ol', { class: 'mo-steps' }, steps.map(x => stepRow(x, x.paid ? 'done' : x.id === nextPay ? 'next' : 'later'))) : h('p', { class: 'muted' }, 'No payments yet. Add the ones you have made and the ones you expect.')));
   if (r.issues.length) out.append(h('div', { class: 'banner mo-note' }, h('p', null, plural(r.issues.length, 'payment is', 'payments are') + ' marked as paid without a date, so ' + (r.issues.length === 1 ? 'it is' : 'they are') + ' not counted yet. Open it and add the date.')));
-  if (costs.length) out.append(card(secHead('Costs', h('span', { class: 'mo-num' }, usd(costs.filter(x => x.paid).reduce((a, x) => a + x.amount, 0)))), h('p', { class: 'sec-note' }, 'Already spent. Not counted in net worth.'),
-    h('ol', { class: 'mo-steps' }, costs.map(x => stepRow(x, x.paid ? 'done' : 'later')))));
+  out.append(card(secHead('Costs', h('span', { class: 'mo-num' }, usd(costs.filter(x => x.paid).reduce((a, x) => a + x.amount, r.interest)))), h('p', { class: 'sec-note' }, 'Already spent, loan interest included. Not counted in net worth.'),
+    h('ol', { class: 'mo-steps' }, costs.map(x => stepRow(x, x.paid ? 'done' : 'later')), interestRow(p, r))));
   return out;
 }
 const factRow = (a, b) => h('div', null, h('dt', null, a), h('dd', null, b));
@@ -564,6 +564,14 @@ function stepRow(x, kind) {
   return h('li', { class: 'mo-step ' + kind }, h('span', { class: 'mo-step-t' }, h('span', { class: 'mo-step-n' }, x.label || (x.kind === 'cost' ? 'Cost' : 'Payment')), h('span', { class: 'muted' }, when + ', ' + (SRC[x.source] || ''))),
     h('span', { class: 'mo-num' }, usd(x.amount)), h('span', { class: 'mo-step-c' }, h('span', { class: 'mo-chip ' + (kind === 'done' ? 'up' : kind === 'next' ? 'next' : 'no') }, state)),
     h('button', { type: 'button', class: 'btn small quiet', 'aria-label': 'Edit ' + (x.label || 'payment'), onclick: () => openPaymentForm({ id: x.id }) }, 'Edit'));
+}
+/* Loan interest so far, worked out from the rate in Edit property. Without loan details there is nothing to work it out from. */
+function interestRow(p, r) {
+  const loan = p.loan, some = loan && r.interest > 0;
+  return h('li', { class: 'mo-step ' + (some ? 'done' : 'later') }, h('span', { class: 'mo-step-t' }, h('span', { class: 'mo-step-n' }, 'Loan interest'),
+    h('span', { class: 'muted' }, !loan ? 'Add your loan rate and term to see this' : some ? 'Estimate up to ' + monthLabel(M.now) + ', at ' + loan.ratePct + '% a year' : loan.ratePct > 0 ? 'Starts the month after your first bank loan payment' : 'No interest at 0% a year')),
+  loan ? h('span', { class: 'mo-num' }, usd(r.interest)) : null, h('span', { class: 'mo-step-c' }),
+  h('button', { type: 'button', class: 'btn small quiet', 'aria-label': loan ? 'Edit loan' : 'Add loan', onclick: () => openPropertyForm(p.id) }, loan ? 'Edit' : 'Add'));
 }
 
 /* Salary */

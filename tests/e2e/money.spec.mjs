@@ -550,7 +550,17 @@ test.describe('the four views', () => {
     await expect(page.getByText('Date to be confirmed').first()).toBeVisible();
     await expect(page.locator('.mo-step').first().getByText('Paid', { exact: true })).toBeVisible();
     await expect(page.locator('.mo-step .mo-chip.next')).toBeVisible();
-    await expect(page.getByText('Already spent. Not counted in net worth.')).toBeVisible();
+    await expect(page.locator('.mc-prop')).toContainText('5.00%');
+    await expect(page.getByText('Already spent, loan interest included. Not counted in net worth.')).toBeVisible();
+    // loan interest: nothing before the first bank loan payment, then an estimate that is part of the total, and a way to add the loan
+    const row = page.locator('.mo-step').filter({ hasText: 'Loan interest' }), total = page.locator('.mo-card').filter({ has: page.getByRole('heading', { name: 'Costs' }) }).locator('.mo-num').first();
+    await expect(row).toContainText('Starts the month after your first bank loan payment'); await expect(row).toContainText('$0'); await expect(total).toHaveText('$40,000');
+    const set = fields => page.evaluate(async ([path, f]) => { const id = path.split('/')[1], m = window.__money, { id: _, ...old } = m.list(path.split('/')[0]).find(x => x.id === id); await m.set(path, { ...old, ...f }); }, fields);
+    await set(['payments/y3', { paid: true, date: dayIn(1), due: '' }]);                    // $100,000 at 3.5%: one month is $291.67
+    await expect(row).toContainText('at 3.5% a year'); await expect(row).toContainText('$292'); await expect(total).toHaveText('$40,292');
+    await set(['properties/h1', { loan: null }]);
+    await expect(row).toContainText('Add your loan rate and term'); await expect(total).toHaveText('$40,000');
+    await row.getByRole('button', { name: 'Add loan' }).click(); await expect(sheet(page).getByLabel('I have a bank loan')).toBeVisible(); await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Market estimates' }).click();
     await sheet(page).getByRole('button', { name: 'Add a row' }).click();
     await sheet(page).getByLabel('Estimated value').fill('1,100,000');

@@ -43,7 +43,7 @@ The chart has two lines. Navy is net worth including the home. Blue is the same 
 Then: what it is made of (cash savings, investments, CPF, set aside, home: one row and one bar each, in a single blue, so there are no shades to match), monthly history, and accounts with their change against the same month in plain grey, because money paid for the home leaves an account without being lost.
 
 ### Property
-Headline: percentage of the price paid, and "$200,000 of $1,000,000". One segmented bar with amounts and shares: cash, CPF, set aside, bank loan, still to pay. Then the payments, each marked Paid, Next or Later; unknown dates read "Date to be confirmed". Costs are listed apart: "Already spent. Not counted in net worth."
+Headline: percentage of the price paid, and "$200,000 of $1,000,000". One segmented bar with amounts and shares (two decimals): cash, CPF, set aside, bank loan, still to pay. Then the payments, each marked Paid, Next or Later; unknown dates read "Date to be confirmed". Costs are listed apart: "Already spent. Not counted in net worth." The Costs card ends with loan interest so far, an estimate from the rate in Edit property (that one rate is used for every month), added to the costs total.
 
 ### Salary
 Headline: total pay of the chosen year (the latest at first) and its change from the year before. Two tiles give the same for base pay and bonus. One bar for each year (base, bonus on top) with the change in total pay above it; a tap or the arrow keys choose a year. Changes are given only between two full years. Then monthly base pay, one row for each raise, newest first; a tap opens it. Then the bonuses.

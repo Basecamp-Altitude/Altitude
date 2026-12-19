@@ -319,6 +319,7 @@
     return part / whole * 100;
   }
   function pctText(p) { return p > 0 && p < 1 ? '<1%' : Math.round(p) + '%'; }
+  function pctText2(p) { return p > 0 && p < 0.01 ? '<0.01%' : p.toFixed(2) + '%'; }   // the home: small parts of a big price matter
 
   function propertyBar(o) {
     o = o || {};
@@ -355,7 +356,7 @@
     var cid = nextId('mc-c'), x = 0, rects = '', sr = [], lis = '';
     parts.forEach(function (p) {
       if (whole > 0 && !(p.v > 0)) return;
-      var share = pctText(pct(p.v, whole)), w = whole > 0 ? p.v / whole * 100 : 0;
+      var share = pctText2(pct(p.v, whole)), w = whole > 0 ? p.v / whole * 100 : 0;
       rects += '<rect class="mc-ps ' + esc(p.cls) + '" x="' + N(x) + '%" y="0" width="' + N(w) + '%" height="28"/>';
       x += w;
       sr.push(p.label + ' ' + share);
@@ -650,7 +651,7 @@
       if (!(whole > 0)) return '';
       if (price > sum) parts.push(['Still to pay', price - sum]);
       return tbl('Property: how the price is covered', ['Part', 'Share of price', 'Amount'], parts.filter(function (q) { return q[1] > 0; }).map(function (q) {
-        return '<tr><th scope="row">' + esc(q[0]) + '</th>' + td(pctText(pct(q[1], whole)), 'mc-n') + td(money(q[1]), 'mc-n') + '</tr>';
+        return '<tr><th scope="row">' + esc(q[0]) + '</th>' + td(pctText2(pct(q[1], whole)), 'mc-n') + td(money(q[1]), 'mc-n') + '</tr>';
       }));
     }
     if (o.kind === 'salary') {

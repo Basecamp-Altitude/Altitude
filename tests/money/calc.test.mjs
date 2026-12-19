@@ -99,6 +99,7 @@ test('property(): totals, loan balance and schedule order', () => {
   assert.equal(p.paidCpf, 0);
   assert.equal(p.toPay, 0);
   assert.equal(p.pctPaid, 100);
+  assert.equal(C.property(data({ properties: [prop('p', { price: 10000 })], payments: [pay('a', { date: '2025-01-10', amount: 1651 })] }), 'p', '2025-04').pctPaid, 16.51);
   assert.equal(p.costs, 7000);
   assert.equal(p.loanBalance, 720000);
   assert.deepEqual(p.schedule.map(x => x.id), ['u0', 'a', 'b', 'u1', 'u2']); // unknown date last
@@ -120,9 +121,13 @@ test('repayment matches the standard annuity formula, and the loan ends at exact
     properties: [prop('p', { price: B, loan: { ratePct: 5, termMonths: n }, payFrom: 'c' })],
     payments: [pay('a', { date: '2025-01-10', amount: B, source: 'loan', accountId: '' })]
   });
-  // Balance after 3 months from a plain loop
-  let bal = B; for (let i = 0; i < 3; i++) bal -= P - bal * r;
+  // Balance and interest after 3 months from a plain loop
+  let bal = B, paid = 0; for (let i = 0; i < 3; i++) { paid += bal * r; bal -= P - bal * r; }
   assert.equal(C.property(d, 'p', '2025-04').loanBalance, Math.round(bal));
+  assert.equal(C.property(d, 'p', '2025-04').interest, Math.round(paid));
+  assert.equal(C.property(d, 'p', '2025-01').interest, 0);                          // none in the month the loan starts
+  assert.equal(C.property(d, 'p', '2026-01').interest, Math.round(P * n - B));       // whole term: all repayments less the loan
+  assert.equal(C.property(d, 'p', '2030-01').interest, Math.round(P * n - B));       // and nothing after it is paid off
   // Paid off at the end of the term
   assert.equal(C.property(d, 'p', '2026-01').loanBalance, 0);
 });

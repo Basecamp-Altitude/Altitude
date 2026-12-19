@@ -92,6 +92,7 @@
 .mc-lg-name{flex:1;min-width:0}
 .mc-lg-val{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .mc-lg-pct{min-width:44px;text-align:right;color:var(--muted,#5B6776);font-variant-numeric:tabular-nums}
+.mc-prop .mc-lg-pct{min-width:52px}
 
 /* tables: scroll inside their own box, never the page */
 .mc-table-wrap{max-width:100%;overflow-x:auto;margin:12px 0}
