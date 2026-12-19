@@ -278,6 +278,11 @@ input[type=file]{font-size:14px}
 .tt:hover{border-color:var(--ink)}
 .sr:checked+.tt{border-color:var(--up);background:var(--up-soft);color:var(--up);font-weight:600}
 .sr:focus-visible+.tt{outline:2px solid var(--focus);outline-offset:2px}
+.field>label.check{display:flex;align-items:center;gap:12px;min-height:44px;padding:8px 12px;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface);cursor:pointer;font-size:15px;font-weight:500}
+.check input{width:22px;height:22px;margin:0;flex:none;accent-color:var(--up);cursor:pointer}
+.check:hover{border-color:var(--ink)}
+.check:has(input:checked){border-color:var(--up);background:var(--up-soft)}
+.check:has(input:focus-visible){outline:2px solid var(--focus);outline-offset:2px}
 .thumbs{display:flex;flex-wrap:wrap;gap:8px}
 .th{position:relative;width:96px;height:96px;border-radius:10px;overflow:hidden;background:var(--flat-soft)}
 .th img{width:100%;height:100%;object-fit:cover;display:block}
@@ -417,6 +422,10 @@ input[type=file]{font-size:14px}
       <div class="field"><label for="edReflect" id="edReflectLbl">What made it a high?</label><textarea id="edReflect" rows="3" placeholder="What did you get, or what was missing?"></textarea></div>
       <div class="field"><label for="edLesson">What I learned</label><textarea id="edLesson" rows="2" placeholder="The one thing I would tell someone else."></textarea></div>
       <div class="field"><label for="edPeople">People involved</label><input id="edPeople" type="text" maxlength="140" placeholder="Manager, sponsor, mentor, who was there"></div>
+      <div class="field">
+        <label class="check" for="edPrivate"><input id="edPrivate" type="checkbox" aria-describedby="edPrivateHelp"><span>Hide when sharing</span></label>
+        <p class="sec-note" id="edPrivateHelp">Left out of the chart picture and the copied text. You still see it here.</p>
+      </div>
       <p class="status" id="edStatus" role="status"></p>
       <div class="sheet-actions">
         <button type="button" class="btn danger" id="edDelete">Delete</button>
@@ -454,13 +463,14 @@ input[type=file]{font-size:14px}
       <button type="button" class="icon-btn" id="shClose" aria-label="Close"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg></button>
     </div>
     <p class="sec-note">This covers the view you have open. Save the chart as a picture for a slide or message, or copy the timeline as text for an email.</p>
+    <p class="sec-note" id="shHidden" hidden></p>
     <div class="sheet-actions">
       <button type="button" class="btn primary" id="shImage">Save chart as image</button>
       <button type="button" class="btn" id="shCopy">Copy as text</button>
       <button type="button" class="btn" id="shBackup" hidden>Back up data</button>
     </div>
     <p class="status ok" id="shStatus" role="status"></p>
-    <div class="field"><label for="shText">Timeline text</label><textarea id="shText" rows="9" readonly></textarea></div>
+    <div class="field" id="shTextField"><label for="shText">Timeline text</label><textarea id="shText" rows="9" readonly></textarea></div>
   </div>
 </div>
 

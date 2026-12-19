@@ -94,7 +94,8 @@ function norm(id, d){
   d = d || {};
   let s = Math.round(Number(d.score)); if (!isFinite(s)) s = 0; s = Math.max(-5, Math.min(5, s));
   return {id, track:d.track === 'life' ? 'life' : 'career', date:d.date || '', type:TYPES[d.type] ? d.type : 'win', title:String(d.title || 'Untitled moment'), score:s,
-    story:d.story || '', reflection:d.reflection || '', lesson:d.lesson || '', people:d.people || '', sample:!!d.sample, createdAt:d.createdAt || 0};
+    story:d.story || '', reflection:d.reflection || '', lesson:d.lesson || '', people:d.people || '', sample:!!d.sample, createdAt:d.createdAt || 0,
+    private:!!d.private, privateAt:Number.isFinite(d.privateAt) && d.privateAt >= 0 ? d.privateAt : 0};
 }
 function normPhoto(id, d){
   d = d || {}; const o = Number(d.order);
@@ -107,6 +108,9 @@ function sortedPhotos(){
 function sorted(){
   return state.events.filter(e => inView(e) && parse(e.date)).slice().sort((a,b) => tOf(a.date)-tOf(b.date) || a.createdAt-b.createdAt || a.id.localeCompare(b.id));
 }
+/* The one source for anything that leaves the page (the picture and the copied text): moments set to hide when sharing are not in it. */
+const shareable = () => sorted().filter(e => !e.private);
+function eyebrowFor(evs){ const V = VIEWS[state.view]; return state.view === 'both' ? V.eyebrow : evs.length ? V.label + ' since ' + parse(evs[0].date).y : V.eyebrow; }
 function ensureSel(){
   const evs = sorted();
   if (!evs.length) { state.selId = null; return; }
@@ -143,7 +147,7 @@ function setView(k, fromHash){
 function renderHead(){
   const m = state.meta || {}, V = VIEWS[state.view], evs = sorted();
   $('title').textContent = m.title || 'My journey';
-  $('eyebrow').textContent = state.view === 'both' ? V.eyebrow : evs.length ? V.label + ' since ' + parse(evs[0].date).y : V.eyebrow;
+  $('eyebrow').textContent = eyebrowFor(evs);
   $('chartH').textContent = V.chart;
   const sub = $('subtitle'); sub.textContent = m.subtitle || ''; sub.hidden = !m.subtitle;
   $('btnAdd').hidden = !state.canEdit; $('btnMeta').hidden = !state.canEdit;
@@ -300,27 +304,25 @@ function emptyChart(){
   if (state.canEdit) box.append(h('button', {class:'btn primary', type:'button', onclick:() => openEditor(null)}, icon('plus', 18), 'Add your first moment'));
   return box;
 }
-function renderChart(){
-  const el = $('chart'), evs = sorted(), hint = $('chartHint');
-  hint.hidden = true;
-  if (!state.loaded) { el.replaceChildren(h('div', {class:'empty'}, 'Loading your journey…')); return; }
-  if (state.error) { el.replaceChildren(h('div', {class:'empty'}, h('strong', null, 'The journey could not be loaded.'), ' Reload the page to try again.')); return; }
-  if (!evs.length) { el.replaceChildren(emptyChart()); return; }
-  const both = state.view === 'both';
+/* Draws the chart from the moments it is given and nothing else (no DOM, no state is changed): the curve, the axis range, the
+   year widths and the labels all come from evs. `all` is every moment of the view, hidden ones too: the HiPo bands are paired
+   from it, and a band is drawn only when every moment that defines it is in evs. On screen evs and all are the same. */
+function drawChart(evs, o){
+  const {all, cw, filter} = o, both = state.view === 'both';
+  const selId = o.selId && evs.some(e => e.id === o.selId) ? o.selId : null;
   const padL = 92, padR = 40, H = 490, y0 = 245, K = 32;
   const nd = new Date(), nowT = nd.getFullYear() + nd.getMonth()/12 + (nd.getDate()-1)/365;
   const minT = tOf(evs[0].date), maxT = Math.max.apply(null, evs.map(e => tOf(e.date)));
   const start = Math.min(Math.floor(minT), Math.floor(nowT)), end = Math.max(Math.ceil(Math.max(nowT, maxT) + 0.001), start + 2);
   const years = end - start;
-  const cw = $('chartScroll').clientWidth || 960;
   const Y = s => y0 - s*K;
 
   const groups = both ? [evs.filter(e => e.track === 'career'), evs.filter(e => e.track === 'life')].filter(g => g.length) : [evs];
   const gap = both ? 26 : 42, pos = {};
   const lay = layoutAxis({groups:groups.map(g => g.map(e => ({id:e.id, t:tOf(e.date), planned:isPlanned(e)}))), start, end, now:nowT, gap, cw, padL, padR});
   const W = lay.W, xT = lay.nowX;
-  state.xmap = {};
-  evs.forEach(e => { pos[e.id] = {x:lay.x[e.id], y:Y(e.score)}; state.xmap[e.id] = lay.x[e.id]; });
+  const xmap = {};
+  evs.forEach(e => { pos[e.id] = {x:lay.x[e.id], y:Y(e.score)}; xmap[e.id] = lay.x[e.id]; });
 
   let areaSvg = '', curveSvg = '', extSvg = '';
   groups.forEach(g => {
@@ -349,12 +351,12 @@ function renderChart(){
 
   const hipoBoxes = [];
   if (state.view === 'career') {
-    let open = null; const spans = [];
-    evs.forEach(e => {
+    let open = null; const spans = [], seen = new Set(evs.map(e => e.id));
+    all.forEach(e => {
       if (e.type === 'hipo_in' && !open) open = e;
-      else if (e.type === 'hipo_out' && open) { spans.push([pos[open.id].x, pos[e.id].x]); open = null; }
+      else if (e.type === 'hipo_out' && open) { if (seen.has(open.id) && seen.has(e.id)) spans.push([pos[open.id].x, pos[e.id].x]); open = null; }
     });
-    if (open) spans.push([pos[open.id].x, Math.max(xT, pos[open.id].x + 40)]);
+    if (open && seen.has(open.id)) spans.push([pos[open.id].x, Math.max(xT, pos[open.id].x + 40)]);
     spans.forEach(([a,b]) => {
       hip += `<rect class="hipo-band" x="${a}" y="34" width="${Math.max(b-a,6)}" height="${H-64}"/><line class="hipo-edge" x1="${a}" x2="${a}" y1="34" y2="${H-30}"/>` +
         (b - a > 40 ? `<text class="hipo-lbl" x="${a+8}" y="50">${b - a > 140 ? 'ON THE HIPO LIST' : 'HIPO'}</text>` : '');
@@ -365,31 +367,43 @@ function renderChart(){
   const R = both ? 14 : 16, ICO = both ? 16 : 20;
   const obst = Object.keys(pos).map(id => ({id, x1:pos[id].x-22, x2:pos[id].x+22, y1:pos[id].y-22, y2:pos[id].y+22}));
   hipoBoxes.forEach(q => obst.push(q));
-  const dimOf = e => !!state.filter && e.type !== state.filter;
-  let placed = placeLabels(both ? evs.filter(e => e.id === state.selId) : evs, pos, obst, W, H);
-  if (state.selId && pos[state.selId] && !placed.some(l => l.id === state.selId)) {   // the selected moment always shows its label
-    const selE = evs.find(e => e.id === state.selId);
-    placed = placeLabels([selE].concat(both ? [] : evs.filter(e => e !== selE)), pos, obst, W, H, state.selId);
+  const dimOf = e => !!filter && e.type !== filter;
+  let placed = placeLabels(both ? evs.filter(e => e.id === selId) : evs, pos, obst, W, H);
+  if (selId && !placed.some(l => l.id === selId)) {   // the selected moment always shows its label
+    const selE = evs.find(e => e.id === selId);
+    placed = placeLabels([selE].concat(both ? [] : evs.filter(e => e !== selE)), pos, obst, W, H, selId);
   }
   const evById = {}; evs.forEach(e => evById[e.id] = e);
   const leaders = placed.filter(l => l.tier >= 1).map(l => {
     const lx = Math.min(Math.max(l.px, l.left + 4), l.left + l.w - 4);
     return l.up ? `<line class="lead" x1="${lx}" x2="${lx}" y1="${l.py-24}" y2="${l.r.y2}"/>` : `<line class="lead" x1="${lx}" x2="${lx}" y1="${l.py+24}" y2="${l.r.y1}"/>`;
   }).join('');
-  const lbls = placed.map(l => `<text class="lbl${l.id === state.selId ? ' sel' : ''}${dimOf(evById[l.id]) ? ' dim' : ''}" x="${l.x}" y="${l.y}">${esc(l.t)}</text>`).join('');
-  const sp = pos[state.selId];
+  const lbls = placed.map(l => `<text class="lbl${l.id === selId ? ' sel' : ''}${dimOf(evById[l.id]) ? ' dim' : ''}" x="${l.x}" y="${l.y}">${esc(l.t)}</text>`).join('');
+  const sp = selId ? pos[selId] : null;
   const guide = sp ? `<line class="guide" x1="${sp.x}" x2="${sp.x}" y1="${sp.y + R + 10}" y2="${H-30}"/>` : '';
 
-  const ordered = evs.filter(e => e.id !== state.selId).concat(evs.filter(e => e.id === state.selId));
+  const ordered = evs.filter(e => e.id !== selId).concat(evs.filter(e => e.id === selId));
   const mk = ordered.map(e => {
-    const {x, y} = pos[e.id], sel = e.id === state.selId, t = TYPES[e.type] || TYPES.win, plan = isPlanned(e);
+    const {x, y} = pos[e.id], sel = e.id === selId, t = TYPES[e.type] || TYPES.win, plan = isPlanned(e);
     const cls = `mk ${both ? (e.track === 'life' ? 'bl' : 'bc') : dirOf(e.score)}${plan ? ' plan' : ''}${sel ? ' sel' : ''}${dimOf(e) ? ' dim' : ''}`;
-    const name = `${e.title}, ${both ? VIEWS[e.track].label + ', ' : ''}${fmtDate(e.date)}${plan ? ', planned' : ''}, ${fmtScore(e.score)}`;
+    const name = `${e.title}, ${both ? VIEWS[e.track].label + ', ' : ''}${fmtDate(e.date)}${plan ? ', planned' : ''}, ${fmtScore(e.score)}${e.private ? ', hidden when sharing' : ''}`;
     return `<g class="${cls}" data-id="${esc(e.id)}" tabindex="0" role="button" aria-label="${esc(name)}"><title>${esc(e.title)} · ${fmtDate(e.date)}</title><circle cx="${x}" cy="${y}" r="24" fill="transparent"/>${sel?`<circle class="halo" cx="${x}" cy="${y}" r="${R+8}"/>`:''}<circle class="ring" cx="${x}" cy="${y}" r="${R+3}"/><circle class="dot" cx="${x}" cy="${y}" r="${R}"/><use class="ico" href="#i-${t.icon}" x="${x-ICO/2}" y="${y-ICO/2}" width="${ICO}" height="${ICO}"/></g>`;
   }).join('');
 
-  el.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-label="${VIEWS[state.view].chart}. Each icon is a moment. Activate one to read its story."><defs><clipPath id="clUp"><rect x="0" y="0" width="${W}" height="${y0}"/></clipPath><clipPath id="clDn"><rect x="0" y="${y0}" width="${W}" height="${H-y0}"/></clipPath></defs>${bands}${grid}${hip}${axis}${areaSvg}${today}${guide}${extSvg}${curveSvg}${leaders}${lbls}${mk}</svg>`;
-  hint.hidden = !(W > cw + 4);
+  const svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-label="${VIEWS[state.view].chart}. Each icon is a moment. Activate one to read its story."><defs><clipPath id="clUp"><rect x="0" y="0" width="${W}" height="${y0}"/></clipPath><clipPath id="clDn"><rect x="0" y="${y0}" width="${W}" height="${H-y0}"/></clipPath></defs>${bands}${grid}${hip}${axis}${areaSvg}${today}${guide}${extSvg}${curveSvg}${leaders}${lbls}${mk}</svg>`;
+  return {svg, W, H, xmap};
+}
+function renderChart(){
+  const el = $('chart'), evs = sorted(), hint = $('chartHint');
+  hint.hidden = true;
+  if (!state.loaded) { el.replaceChildren(h('div', {class:'empty'}, 'Loading your journey…')); return; }
+  if (state.error) { el.replaceChildren(h('div', {class:'empty'}, h('strong', null, 'The journey could not be loaded.'), ' Reload the page to try again.')); return; }
+  if (!evs.length) { el.replaceChildren(emptyChart()); return; }
+  const cw = $('chartScroll').clientWidth || 960;
+  const d = drawChart(evs, {all:evs, cw, selId:state.selId, filter:state.filter});
+  state.xmap = d.xmap;
+  el.innerHTML = d.svg;
+  hint.hidden = !(d.W > cw + 4);
 }
 function centerOn(id, behavior){
   const sc = $('chartScroll'), x = state.xmap[id];
@@ -414,7 +428,7 @@ function renderDetail(){
   box.hidden = false;
   let idx = evs.findIndex(e => e.id === state.selId); if (idx < 0) idx = 0;
   const e = evs[idx], t = TYPES[e.type] || TYPES.win, dir = dirOf(e.score), plan = isPlanned(e);
-  const kicker = (state.view === 'both' ? VIEWS[e.track].label + ' · ' : '') + t.label + ' · ' + fmtDate(e.date) + (plan ? ' · Planned' : '');
+  const kicker = (state.view === 'both' ? VIEWS[e.track].label + ' · ' : '') + t.label + ' · ' + fmtDate(e.date) + (plan ? ' · Planned' : '') + (e.private ? ' · Hidden when sharing' : '');
   const head = h('div', {class:'d-head'},
     h('div', {class:'d-badge ' + dir}, icon(t.icon, 28)),
     h('div', {class:'d-meta'}, h('div', {class:'d-kicker'}, kicker), h('h2', {class:'d-title'}, e.title)),
@@ -450,7 +464,8 @@ function renderList(){
       h('span', {class:'when'}, fmtDate(e.date)),
       h('span', {class:'what'}, h('span', {'data-when':fmtDate(e.date)}, e.title),
         both ? h('b', {class:'trk ' + (e.track === 'life' ? 'l' : 'c')}, VIEWS[e.track].label) : null,
-        isPlanned(e) ? h('b', {class:'trk p'}, 'Planned') : null),
+        isPlanned(e) ? h('b', {class:'trk p'}, 'Planned') : null,
+        e.private ? h('b', {class:'trk p'}, 'Hidden') : null),
       h('span', {class:'pill ' + dir}, fmtScore(e.score)))));
   });
 }
@@ -482,7 +497,8 @@ function renderPhotos(){
   });
   box.append(grid);
 }
-function renderAll(){ pendingSave = null; ensureSel(); renderTabs(); renderHead(); renderLegend(); renderBanner(); renderChart(); renderDetail(); renderList(); renderPhotos(); }
+let dataRev = 0;   // goes up whenever the page redraws from new data: a picture started before it is thrown away
+function renderAll(){ dataRev++; pendingSave = null; ensureSel(); renderTabs(); renderHead(); renderLegend(); renderBanner(); renderChart(); renderDetail(); renderList(); renderPhotos(); if (!$('shareSheet').hidden) renderShare(); }
 
 /* ---------- lightbox ---------- */
 const lb = {items:[], i:0, from:null, seq:0};
@@ -559,6 +575,7 @@ function openEditor(id){
   $('edName').value = e ? e.title : ''; $('edScore').value = String(e ? e.score : 2);
   $('edStory').value = e ? e.story : ''; $('edReflect').value = e ? e.reflection : '';
   $('edLesson').value = e ? e.lesson : ''; $('edPeople').value = e ? e.people : '';
+  $('edPrivate').checked = !!(e && e.private);
   $('edDelete').hidden = !e; $('edDelete').textContent = 'Delete';
   $('edSave').disabled = false; setStatus('edStatus', '');
   updateScoreOut(); updateFuture();
@@ -583,8 +600,25 @@ async function saveEvent(ev){
   const id = ed.id || (date + '-' + Math.random().toString(36).slice(2, 7));
   const doc = {track:ed.track, lesson:$('edLesson').value.trim(), people:$('edPeople').value.trim(), date, type:chk ? chk.value : 'win', title, score:+$('edScore').value, story:$('edStory').value.trim(), reflection:$('edReflect').value.trim(),
     createdAt:(existing && existing.createdAt) || Date.now(), updatedAt:Date.now()};
+  // The hide switch is written only when it differs from what is stored, with a time the store uses to merge two devices' edits.
+  const wantHidden = $('edPrivate').checked, wasHidden = !!(existing && existing.private);
+  if (wantHidden !== wasHidden) { doc.private = wantHidden; doc.privateAt = Math.max(Date.now(), (existing ? existing.privateAt : 0) + 1); }
   ed.busy = true; $('edSave').disabled = true; setStatus('edStatus', 'Saving…', true);
-  try { await state.db.doc('events/' + id).set(doc); }
+  try {
+    const ref = state.db.doc('events/' + id);
+    if (!existing) await ref.set(doc);
+    else {
+      // update() keeps fields this page does not know about. It also keeps the old fields, so an example is turned into a real moment explicitly.
+      const part = Object.assign({}, doc); if (existing.createdAt) delete part.createdAt; if (existing.sample) part.sample = false;
+      try { await ref.update(part); }
+      catch (err) {
+        if (!err || err.code !== 'not_found') throw err;   // deleted on another device meanwhile: write it whole
+        const full = Object.assign({}, doc);
+        if (wantHidden) { full.private = true; full.privateAt = doc.privateAt || existing.privateAt || Date.now(); }
+        await ref.set(full);
+      }
+    }
+  }
   catch (err) { ed.busy = false; $('edSave').disabled = false; setStatus('edStatus', 'Could not save. Check your connection and try again.'); return; }
   ed.busy = false; closeEditor(); state.pendingSel = id; select(id, {reveal:true});
 }
@@ -672,7 +706,7 @@ async function deletePhoto(){
 
 /* share and export */
 function timelineText(){
-  const evs = sorted(), title = (state.meta && state.meta.title) || 'My journey';
+  const evs = shareable(), title = (state.meta && state.meta.title) || 'My journey';
   const flat = t => String(t).replace(/\n+/g, ' ');
   const lines = [title + ' · ' + VIEWS[state.view].label, ''];
   evs.forEach(e => {
@@ -686,37 +720,62 @@ function timelineText(){
   return lines.join('\n').trim();
 }
 const sh = {from:null};
+/* Fills the share sheet from the current data. It runs when the sheet opens and again whenever the data changes underneath it. */
+function renderShare(){
+  const vis = shareable(), n = sorted().length - vis.length, allHidden = n > 0 && !vis.length;
+  $('shHidden').hidden = n === 0;
+  $('shHidden').textContent = !n ? '' : allHidden ? 'Every moment in this view is set to hide when sharing.' : n === 1 ? '1 moment is hidden and left out.' : n + ' moments are hidden and left out.';
+  $('shText').value = allHidden ? '' : timelineText();
+  $('shTextField').hidden = allHidden;
+  $('shImage').hidden = !vis.length; $('shCopy').hidden = !vis.length;
+  $('shBackup').hidden = !state.canEdit || !state.db;
+}
 function openShare(){
   sh.from = document.activeElement;
-  $('shText').value = timelineText();
-  $('shImage').hidden = !sorted().length; $('shBackup').hidden = !state.canEdit || !state.db;
-  $('shCopy').hidden = !sorted().length; setStatus('shStatus', '');
+  renderShare(); setStatus('shStatus', '');
   $('shareSheet').hidden = false; syncInert(); $('shClose').focus();
 }
 function closeShare(){ pendingSave = null; $('shareSheet').hidden = true; syncInert(); if (sh.from && sh.from.focus && document.contains(sh.from)) sh.from.focus(); }
 async function copyText(){
+  if (!shareable().length) return;
   const ta = $('shText'); ta.value = timelineText();
   try { await navigator.clipboard.writeText(ta.value); setStatus('shStatus', 'Copied. Paste it into an email or a note.', true); return; } catch (e) {}
   ta.focus(); ta.select();
   let ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
   setStatus('shStatus', ok ? 'Copied. Paste it into an email or a note.' : 'Select the text below and copy it.', ok);
 }
+/* The picture is drawn from shareable() only, never from the chart on screen, so a hidden moment cannot show through the curve,
+   the axis range, the year widths or a HiPo band. The drawing sits in a temporary off-screen element only so styles can be
+   read; all of that happens before the first await, and the element is gone again by then. */
+function pictureSvg(evs){
+  const all = sorted(), cw = $('chartScroll').clientWidth || 960;
+  const d = drawChart(evs, {all, cw, selId:state.selId, filter:state.filter});   // a hidden selected moment is not in evs: no selection is drawn
+  const host = document.createElement('div');
+  host.setAttribute('aria-hidden', 'true'); host.inert = true;
+  host.style.cssText = 'position:fixed;left:-100000px;top:0;visibility:hidden;pointer-events:none;width:' + cw + 'px';
+  host.innerHTML = d.svg;
+  document.body.append(host);
+  try {
+    const svg = host.querySelector('svg');
+    const clone = svg.cloneNode(true); clone.setAttribute('xmlns', NS);
+    const src = svg.querySelectorAll('*'), dst = clone.querySelectorAll('*');
+    const props = ['fill','fill-opacity','stroke','stroke-opacity','stroke-width','stroke-dasharray','stroke-linecap','stroke-linejoin','opacity','font-size','font-weight','letter-spacing','paint-order','text-anchor','color'];
+    src.forEach((s, i) => { const cs = getComputedStyle(s); let st = ''; props.forEach(p => { const v = cs.getPropertyValue(p); if (v) st += p + ':' + v + ';'; }); dst[i].setAttribute('style', st + 'font-family:system-ui,-apple-system,"Segoe UI",sans-serif;'); });
+    Array.from(clone.querySelectorAll('use')).forEach(u => {
+      const sym = document.getElementById((u.getAttribute('href') || '').replace('#', ''));
+      if (!sym) { u.remove(); return; }
+      const x = +u.getAttribute('x') || 0, y = +u.getAttribute('y') || 0, w = +u.getAttribute('width') || 24;
+      const g = document.createElementNS(NS, 'g');
+      g.setAttribute('transform', `translate(${x} ${y}) scale(${w/24})`); g.setAttribute('style', 'color:' + (u.style.color || '#000'));
+      g.innerHTML = sym.innerHTML; u.replaceWith(g);
+    });
+    return {xml:new XMLSerializer().serializeToString(clone), W:d.W, Hh:d.H};
+  } finally { host.remove(); }
+}
 async function chartToPng(){
-  const svg = $('chart').querySelector('svg'); if (!svg) throw new Error('nochart');
-  const W = +svg.getAttribute('width'), Hh = +svg.getAttribute('height');
-  const clone = svg.cloneNode(true); clone.setAttribute('xmlns', NS);
-  const src = svg.querySelectorAll('*'), dst = clone.querySelectorAll('*');
-  const props = ['fill','fill-opacity','stroke','stroke-opacity','stroke-width','stroke-dasharray','stroke-linecap','stroke-linejoin','opacity','font-size','font-weight','letter-spacing','paint-order','text-anchor','color'];
-  src.forEach((s, i) => { const cs = getComputedStyle(s); let st = ''; props.forEach(p => { const v = cs.getPropertyValue(p); if (v) st += p + ':' + v + ';'; }); dst[i].setAttribute('style', st + 'font-family:system-ui,-apple-system,"Segoe UI",sans-serif;'); });
-  Array.from(clone.querySelectorAll('use')).forEach(u => {
-    const sym = document.getElementById((u.getAttribute('href') || '').replace('#', ''));
-    if (!sym) { u.remove(); return; }
-    const x = +u.getAttribute('x') || 0, y = +u.getAttribute('y') || 0, w = +u.getAttribute('width') || 24;
-    const g = document.createElementNS(NS, 'g');
-    g.setAttribute('transform', `translate(${x} ${y}) scale(${w/24})`); g.setAttribute('style', 'color:' + (u.style.color || '#000'));
-    g.innerHTML = sym.innerHTML; u.replaceWith(g);
-  });
-  const xml = new XMLSerializer().serializeToString(clone);
+  const evs = shareable(); if (!evs.length) throw new Error('nochart');
+  const eyebrow = eyebrowFor(evs);   // not read from the page: that line may name the year of a hidden first moment
+  const {xml, W, Hh} = pictureSvg(evs);
   const img = new Image();
   await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('img')); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml); });
   const root = getComputedStyle(document.documentElement), cv = n => root.getPropertyValue(n).trim();
@@ -727,7 +786,7 @@ async function chartToPng(){
   const c = document.createElement('canvas'); c.width = Math.max(1, Math.floor(cwid * sc)); c.height = Math.max(1, Math.floor(chei * sc));
   const g = c.getContext('2d'); g.scale(sc, sc);
   g.fillStyle = getComputedStyle(document.body).backgroundColor; g.fillRect(0, 0, W + pad*2, Hh + headH + pad*2);
-  g.fillStyle = cv('--muted'); g.font = '500 13px ui-monospace,Menlo,monospace'; g.fillText($('eyebrow').textContent.toUpperCase(), pad, pad + 14);
+  g.fillStyle = cv('--muted'); g.font = '500 13px ui-monospace,Menlo,monospace'; g.fillText(eyebrow.toUpperCase(), pad, pad + 14);
   g.fillStyle = cv('--ink'); g.font = '700 40px ' + ff; g.fillText($('title').textContent, pad, pad + 58);
   const sub = (state.meta && state.meta.subtitle) || '';
   if (sub) { g.fillStyle = cv('--muted'); g.font = '400 17px ' + ff; g.fillText(sub, pad, pad + 88); }
@@ -742,7 +801,7 @@ let pendingSave = null;   // a finished file whose share tap expired; the next t
 const coarsePointer = () => !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
 const ymd = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 /* Resolves 'saved', 'cancelled' (share sheet closed) or 'again' (the tap expired: tap once more). Rejects if nothing worked. */
-async function saveFile(filename, blob){
+async function saveFile(filename, blob, rev){
   if (coarsePointer() && typeof navigator.share === 'function' && typeof navigator.canShare === 'function') {
     let file = null;
     try { file = new File([blob], filename, {type:blob.type || 'application/octet-stream'}); } catch (e) {}
@@ -752,7 +811,7 @@ async function saveFile(filename, blob){
       try { await navigator.share({files:[file]}); pendingSave = null; return 'saved'; }
       catch (e) {
         if (e && e.name === 'AbortError') { pendingSave = null; return 'cancelled'; }
-        if (e && e.name === 'NotAllowedError') { pendingSave = {filename, blob}; return 'again'; }
+        if (e && e.name === 'NotAllowedError') { pendingSave = rev === undefined || rev === dataRev ? {filename, blob} : null; return 'again'; }
         // Anything else: fall back to a download.
       }
     }
@@ -766,15 +825,23 @@ async function saveFile(filename, blob){
   return 'saved';
 }
 async function saveImage(){
-  if (!sorted().length) return;
-  const name = 'journey-' + state.view + '.png';
-  let blob;
+  if (!shareable().length) return;
+  let name = 'journey-' + state.view + '.png', blob, rev = dataRev;
   if (pendingSave && pendingSave.filename === name) blob = pendingSave.blob;   // no await before sharing, so the tap still counts
   else {
     setStatus('shStatus', 'Preparing the picture…', true);
-    try { blob = await chartToPng(); } catch (e) { setStatus('shStatus', 'Could not make the picture. Use “Copy as text” instead.'); return; }
+    // If the data changes while the picture is being made (a sync arrives), that picture is thrown away and made again.
+    for (let tries = 0; ; tries++) {
+      rev = dataRev;
+      try { blob = await chartToPng(); } catch (e) { setStatus('shStatus', 'Could not make the picture. Use “Copy as text” instead.'); return; }
+      if (rev === dataRev) break;
+      blob = null;
+      if (tries >= 4) { setStatus('shStatus', 'Your moments keep changing. Try again in a moment.'); return; }
+      if (!shareable().length) { setStatus('shStatus', ''); return; }
+    }
+    name = 'journey-' + state.view + '.png';
   }
-  let r; try { r = await saveFile(name, blob); } catch (err) { setStatus('shStatus', 'Could not save the picture. Use “Copy as text” instead.'); return; }
+  let r; try { r = await saveFile(name, blob, rev); } catch (err) { setStatus('shStatus', 'Could not save the picture. Use “Copy as text” instead.'); return; }
   if (r === 'cancelled') setStatus('shStatus', 'Not saved.');
   else if (r === 'again') setStatus('shStatus', 'Ready. Tap Save chart as image again.', true);
   else setStatus('shStatus', 'Picture ready.', true);
@@ -785,7 +852,7 @@ async function saveBackup(statusId){
   let r; try { r = await saveFile('altitude-backup-' + ymd() + '.json', blob); } catch (err) { setStatus(statusId, 'Could not save the backup.'); return; }
   if (r === 'cancelled') setStatus(statusId, 'Not saved.');
   else if (r === 'again') setStatus(statusId, 'Ready. Tap Back up data again.', true);
-  else setStatus(statusId, 'Backup ready. It holds your moments and captions, not the photo files.', true);
+  else setStatus(statusId, 'Backup ready. It holds your moments and captions, hidden ones included, not the photo files.', true);
 }
 
 /* title editor */
@@ -1078,7 +1145,7 @@ async function init(){
     state.snapshot = true;
     if (!snap) { state.loaded = true; state.error = 'snapshot'; renderAll(); return; }
     state.meta = snap.meta && typeof snap.meta === 'object' ? snap.meta : {};
-    state.events = objs(snap.events).map(e => norm(e.id, e));
+    state.events = objs(snap.events).filter(e => !e.private).map(e => norm(e.id, e));   // a copy page never holds a hidden moment, even if one was put in the file
     state.photos = objs(snap.photos).map(p => normPhoto(p.id, p));
     state.loaded = true; renderAll(); centerOn(state.selId, 'auto'); return;
   }

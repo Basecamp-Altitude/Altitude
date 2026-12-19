@@ -207,7 +207,7 @@ test.describe('Settings: backup and restore', () => {
     expect(dl.suggestedFilename()).toMatch(/^altitude-backup-\d{4}-\d{2}-\d{2}\.json$/);
     const json = JSON.parse(await downloadText(dl));
     expect(json.events).toHaveLength(18);
-    await expect(page.locator('#stBackMsg')).toContainText('not the photo files');
+    await expect(page.locator('#stBackMsg')).toContainText('hidden ones included, not the photo files');
   });
 
   test('on a touch device the backup goes through the share sheet', async ({ page }) => {
