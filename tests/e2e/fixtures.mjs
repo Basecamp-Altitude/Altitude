@@ -8,6 +8,7 @@ import { test as base, expect } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { prepareMoneyPage } from './money-modules.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fakeStoreSource = fs.readFileSync(path.join(here, 'fake-store.js'), 'utf8');
@@ -49,6 +50,7 @@ export const test = base.extend({
     page.on('console', m => { if (m.type() === 'error') problems.push('console.error: ' + m.text() + ' @ ' + (m.location().url || '')); });
     page.on('pageerror', e => problems.push('pageerror: ' + e.message));
 
+    await prepareMoneyPage(page);
     await page.route('**/store.js', route => route.fulfill({ status: 200, contentType: 'text/javascript; charset=utf-8', body: fakeStoreScript(seed) }));
     if (!canEdit) {
       await page.route('**/index.html', async route => {

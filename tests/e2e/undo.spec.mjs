@@ -2,6 +2,7 @@
 import { test as base } from '@playwright/test';
 import { test, expect, openApp, makeJpeg, seedEvents } from './fixtures.mjs';
 import { fakeGitHub, routeGitHub } from './github-route.mjs';
+import { prepareMoneyPage } from './money-modules.mjs';
 
 const KEY = 'altitude-pending-drops-v1';
 const ID = '2022-01-s08';                       // "Led a flagship project", a career example
@@ -490,6 +491,7 @@ const real = base.extend({
   gh: async ({}, use) => { await use(fakeGitHub()); },
   dev: async ({ browser, gh }, use) => {
     const context = await browser.newContext({ baseURL: 'http://127.0.0.1:' + (process.env.E2E_PORT || 4173), viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+    await prepareMoneyPage(context);
     await routeGitHub(context, gh);
     await context.route(u => !['127.0.0.1', 'localhost', 'api.github.com'].includes(u.hostname), route => route.fulfill({ status: 200, contentType: /css/.test(route.request().url()) ? 'text/css' : 'application/octet-stream', body: '' }));
     const page = await context.newPage(), problems = [];

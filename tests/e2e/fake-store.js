@@ -12,7 +12,7 @@
 (function (root) {
   function err(code, message) { const e = new Error(message || code); e.code = code; return e; }
   const ID_RE = /^[A-Za-z0-9_-]+$/;
-  const COLLECTIONS = ['events', 'photos', 'eras', 'journey'];
+  const COLLECTIONS = ['events', 'photos', 'eras', 'journey', 'money'];
   const copy = v => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
 
   function createFakeStore(opts) {

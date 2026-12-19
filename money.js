@@ -1,0 +1,1177 @@
+/* Altitude Money tab: everything the tab shows and does (window.AltitudeMoneyUI).
+ *
+ * The figures come from window.AltitudeCalc (money-calc.js), the drawings from window.AltitudeMoneyCharts, the encrypted
+ * records from window.AltitudeMoney (money-store.js). This file holds no calculation of its own and no figure outside memory:
+ * decrypted values are never written to localStorage, sessionStorage, the address, the title, the console or an announced
+ * (aria-live) region. Text that comes from data goes in with textContent (through h()) or through the charts' escaped markup.
+ * Wording: docs/money-ui.md. app.js only calls the small hooks at the bottom of this file.
+ */
+(function () {
+'use strict';
+
+const HIDE_KEY = 'altitude-money-hidden';
+const GROUPS = [['cash', 'Cash'], ['investments', 'Investments'], ['cpf', 'CPF'], ['reserved', 'Set aside for property']];
+const MONTH_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const MAXC = 1e13;
+const RULE = 'Use at least 10 characters. A few unrelated words work well.';
+const WARN = 'If you forget this passphrase, nobody can recover your figures. Keep a copy somewhere safe.';
+const CANNOT_SYNC = 'Altitude must sync before Money can be set up. Check your connection and try again.';
+const WRONG = 'That passphrase is not correct. Try again.';
+const OTHER_KEY = 'Some figures were saved with a different passphrase. Enter it to bring them together.';
+const SUBS = [['overview', 'Overview'], ['property', 'Property'], ['salary', 'Salary'], ['plan', 'Plan']];
+
+let H = null;
+const M = {
+  money: null, phase: 'idle', sub: 'overview', range: 'all', data: null, hist: [], fc: null, status: null, skipped: 0, fail: false, saved: false,
+  now: '', busy: false, msg: '', table: {}, detach: null, lastKey: '', hiddenMem: false, unsub: null, readout: null, drawn: 0
+};
+const h = (...a) => H.h(...a);
+const icon = (n, s) => H.icon(n, s);
+const $ = id => document.getElementById(id);
+const calc = () => window.AltitudeCalc, mc = () => window.AltitudeMoneyCharts;
+const usd = (c, o) => mc().money(c, o);
+const pad2 = n => String(n).padStart(2, '0');
+const ymOf = d => d.getFullYear() + '-' + pad2(d.getMonth() + 1);
+const curMonth = () => ymOf(new Date());
+const dayNow = () => { const d = new Date(); return ymOf(d) + '-' + pad2(d.getDate()); };
+const lastDayOf = m => new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate();
+const monthLabel = m => m ? H.fmtDate(m.slice(0, 7)) : '';
+const monthLong = m => MONTH_FULL[+m.slice(5, 7) - 1] + ' ' + m.slice(0, 4);
+const dayLabel = d => +d.slice(8, 10) + ' ' + H.MONTHS[+d.slice(5, 7) - 1] + ' ' + d.slice(0, 4);
+const newId = p => p + Math.random().toString(36).slice(2, 9);
+const frame = () => new Promise(r => setTimeout(r, 40));
+const plural = (n, a, b) => n + ' ' + (n === 1 ? a : b);
+let uid = 0;
+const nid = p => 'mo-' + p + (++uid);
+
+/* ---------- hidden on this device ---------- */
+function isHidden() { try { return localStorage.getItem(HIDE_KEY) === '1'; } catch (e) { return M.hiddenMem; } }
+function setHidden(v) { M.hiddenMem = v; try { if (v) localStorage.setItem(HIDE_KEY, '1'); else localStorage.removeItem(HIDE_KEY); } catch (e) {} }
+function available() { return !!H && !H.state.snapshot && !!H.state.db && !!H.state.canEdit && !!window.AltitudeMoney && !!calc() && !!mc() && !isHidden(); }
+
+/* ---------- amounts: text in, whole cents out ---------- */
+const DIGITS = 'Use digits only, for example 1,234.50.';
+function parseAmount(text, o) {
+  o = o || {};
+  let s = String(text == null ? '' : text).replace(/[\u00a0\u2009\u202f]/g, ' ').trim();
+  if (!s) return o.optional ? { ok: true, blank: true } : { ok: false, msg: 'Enter an amount, or 0.' };
+  s = s.replace(/^\$\s*/, '');
+  let neg = false;
+  if (/^[-\u2212]/.test(s)) { neg = true; s = s.slice(1).trim().replace(/^\$\s*/, ''); }
+  if (!s) return { ok: false, msg: DIGITS };
+  if (neg && !o.negative) return { ok: false, msg: 'This amount cannot be negative.' };
+  if (!/^[\d.,\s]+$/.test(s)) return { ok: false, msg: DIGITS };
+  const parts = s.split('.');
+  if (parts.length > 2) return { ok: false, msg: DIGITS };
+  const whole = parts[0], frac = parts.length === 2 ? parts[1] : '';
+  if (parts.length === 2 && !/^\d+$/.test(frac)) return { ok: false, msg: DIGITS };
+  if (frac.length > 2) return { ok: false, msg: 'Use at most two decimal places.' };
+  let int;
+  if (/^\d+$/.test(whole)) int = whole;
+  else if (/^\d{1,3}(,\d{3})+$/.test(whole) || /^\d{1,3}( \d{3})+$/.test(whole)) int = whole.replace(/[ ,]/g, '');
+  else return { ok: false, msg: whole.indexOf(',') >= 0 ? 'Check the commas. Use groups of three digits, for example 1,234.50.' : DIGITS };
+  int = int.replace(/^0+(?=\d)/, '');
+  if (int.length > 12) return { ok: false, msg: 'That amount is too large.' };
+  const c = Number(int) * 100 + Number(frac.padEnd(2, '0') || 0);
+  if (c > MAXC) return { ok: false, msg: 'That amount is too large.' };
+  return { ok: true, cents: neg && c ? -c : c };
+}
+function fmtField(c) {
+  const neg = c < 0, a = Math.abs(c), d = Math.floor(a / 100), f = a % 100;
+  return (neg ? '\u2212' : '') + String(d).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '.' + pad2(f);
+}
+function parsePct(text, lo, hi) {
+  const s = String(text == null ? '' : text).trim().replace(/%$/, '').trim();
+  if (!s) return { ok: false, msg: 'Enter a percentage.' };
+  if (!/^[-\u2212]?\d{1,3}(\.\d{1,2})?$/.test(s)) return { ok: false, msg: 'Use a number such as 4 or 4.5.' };
+  const v = Number(s.replace('\u2212', '-'));
+  if (v < lo || v > hi) return { ok: false, msg: 'Enter a number from ' + lo + ' to ' + hi + '.' };
+  return { ok: true, value: v === 0 ? 0 : v };
+}
+
+/* ---------- form fields ---------- */
+function wrapField(label, control, o) {
+  o = o || {};
+  const id = control.id, err = h('p', { class: 'status mo-err', id: id + '-e', role: 'alert' });
+  const help = o.help ? h('p', { class: 'sec-note', id: id + '-h' }, o.help) : null;
+  control.setAttribute('aria-describedby', [help ? id + '-h' : '', id + '-e'].filter(Boolean).join(' '));
+  return { el: h('div', { class: 'field' + (o.cls ? ' ' + o.cls : '') }, h('label', { for: id }, label), control, help, err), err, input: control };
+}
+function setErr(f, msg) { f.err.textContent = msg || ''; if (f.input) f.input.setAttribute('aria-invalid', msg ? 'true' : 'false'); return !msg; }
+function textField(label, o) {
+  o = o || {};
+  const input = h('input', { type: 'text', id: nid('t'), maxlength: o.max || 80, autocomplete: 'off', placeholder: o.placeholder });
+  input.value = o.value || '';
+  const f = wrapField(label, input, o);
+  f.read = () => { const v = input.value.trim(); if (o.required && !v) { setErr(f, o.reqMsg || 'Enter a name.'); return null; } setErr(f, ''); return v; };
+  input.addEventListener('input', () => setErr(f, ''));
+  return f;
+}
+function amountField(label, o) {
+  o = o || {};
+  const input = h('input', { type: 'text', id: nid('a'), inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false' });
+  input.value = o.cents == null ? '' : fmtField(o.cents);
+  const f = wrapField(label, input, o);
+  f.read = () => {
+    const r = parseAmount(input.value, o);
+    if (!r.ok) { setErr(f, r.msg); return null; }
+    setErr(f, '');
+    return r.blank ? { blank: true } : { cents: r.cents };
+  };
+  f.format = () => { const r = parseAmount(input.value, o); if (r.ok && !r.blank) input.value = fmtField(r.cents); setErr(f, r.ok ? '' : r.msg); return r; };
+  input.addEventListener('blur', f.format);
+  input.addEventListener('input', () => { setErr(f, ''); if (f.onType) f.onType(); });
+  return f;
+}
+function pctField(label, o) {
+  const input = h('input', { type: 'text', id: nid('p'), inputmode: 'decimal', autocomplete: 'off' });
+  input.value = o.value == null ? '' : String(o.value).replace('-', '\u2212');
+  const f = wrapField(label, input, o);
+  f.read = () => { const r = parsePct(input.value, o.lo, o.hi); if (!r.ok) { setErr(f, r.msg); return null; } setErr(f, ''); return r.value; };
+  input.addEventListener('input', () => setErr(f, ''));
+  return f;
+}
+function intField(label, o) {
+  const input = h('input', { type: 'text', id: nid('n'), inputmode: 'numeric', autocomplete: 'off' });
+  input.value = o.value == null ? '' : String(o.value);
+  const f = wrapField(label, input, o);
+  f.read = () => {
+    const s = input.value.trim();
+    if (!/^\d{1,4}$/.test(s) || +s < o.lo || +s > o.hi) { setErr(f, o.msg || 'Enter a whole number from ' + o.lo + ' to ' + o.hi + '.'); return null; }
+    setErr(f, ''); return +s;
+  };
+  input.addEventListener('input', () => setErr(f, ''));
+  return f;
+}
+function selectField(label, options, value, o) {
+  const sel = h('select', { id: nid('s') }, options.map(x => h('option', { value: x[0] }, x[1])));
+  sel.value = value == null ? options[0][0] : value;
+  if (sel.value !== (value == null ? options[0][0] : value)) sel.value = options[0][0];
+  const f = wrapField(label, sel, o);
+  f.read = () => sel.value;
+  return f;
+}
+function monthField(label, o) {
+  o = o || {};
+  const id = nid('m'), val = o.value || '';
+  const sel = h('select', { id: id + 'm', 'aria-label': label + ', month' });
+  if (o.blank) sel.append(h('option', { value: '' }, o.blank));
+  H.MONTHS.forEach((m, i) => sel.append(h('option', { value: String(i + 1) }, m)));
+  const yr = h('input', { type: 'text', id: id + 'y', inputmode: 'numeric', maxlength: '4', autocomplete: 'off', 'aria-label': label + ', year' });
+  const dflt = o.blank ? '' : curMonth();
+  const set = v => { const m = v || dflt; sel.value = m ? String(+m.slice(5, 7)) : ''; yr.value = m ? m.slice(0, 4) : ''; };
+  set(val);
+  const err = h('p', { class: 'status mo-err', id: id + 'e', role: 'alert' });
+  const help = o.help ? h('p', { class: 'sec-note' }, o.help) : null;
+  const f = { err, input: yr, set, sel, yr };
+  f.el = h('fieldset', { class: 'field' }, h('legend', null, label), h('div', { class: 'row2' }, sel, yr), help, err);
+  f.read = () => {
+    const m = sel.value, y = yr.value.trim();
+    if (!m && !y) { if (o.blank) { setErr(f, ''); return ''; } setErr(f, 'Choose a month and a four-digit year.'); return null; }
+    if (!m || !/^\d{4}$/.test(y) || +y < 1970 || +y > 2100) { setErr(f, 'Choose a month and a four-digit year.'); return null; }
+    setErr(f, ''); return y + '-' + pad2(m);
+  };
+  const clear = () => setErr(f, '');
+  sel.addEventListener('change', clear); yr.addEventListener('input', clear);
+  return f;
+}
+function dayField(label, o) {
+  o = o || {};
+  const input = h('input', { type: 'date', id: nid('d'), min: o.min, max: o.max });
+  input.value = o.value || '';
+  const f = wrapField(label, input, o);
+  f.read = () => {
+    const v = input.value.trim();
+    if (!v) { if (o.optional) { setErr(f, ''); return ''; } setErr(f, 'Choose a date.'); return null; }
+    const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v), t = d && new Date(+d[1], +d[2] - 1, +d[3]);
+    if (!d || !t || t.getMonth() !== +d[2] - 1 || +d[1] < 1970) { setErr(f, 'Enter a date such as 2026-12-31.'); return null; }
+    if (o.min && v < o.min) { setErr(f, o.minMsg || 'That date is too early.'); return null; }
+    if (o.max && v > o.max) { setErr(f, o.maxMsg || 'That date is too late.'); return null; }
+    setErr(f, ''); return v;
+  };
+  input.addEventListener('input', () => setErr(f, ''));
+  return f;
+}
+function checkField(label, o) {
+  o = o || {};
+  const input = h('input', { type: 'checkbox', id: nid('c') });
+  input.checked = !!o.checked;
+  const help = o.help ? h('p', { class: 'sec-note' }, o.help) : null;
+  return { el: h('div', { class: 'field' }, h('label', { class: 'check', for: input.id }, input, h('span', null, label)), help), input, read: () => input.checked };
+}
+function statusLine() {
+  const el = h('p', { class: 'status', role: 'status' });
+  return { el, busy: false, set(msg, ok) { el.textContent = msg || ''; el.className = 'status' + (ok ? ' ok' : ''); } };
+}
+/* A passphrase box: type=password, a Show/Hide button, and take() which returns the text and empties the box at once. */
+function passField(label, auto) {
+  const input = h('input', { type: 'password', id: nid('pw'), autocomplete: auto, autocapitalize: 'off', spellcheck: 'false' });
+  const tog = h('button', { type: 'button', class: 'btn small mo-show', 'aria-pressed': 'false', 'aria-controls': input.id }, 'Show');
+  tog.addEventListener('click', () => { const on = input.type === 'password'; input.type = on ? 'text' : 'password'; tog.textContent = on ? 'Hide' : 'Show'; tog.setAttribute('aria-pressed', String(on)); });
+  return {
+    el: h('div', { class: 'field' }, h('label', { for: input.id }, label), h('div', { class: 'mo-pass' }, input, tog)), input,
+    take() { const v = input.value; input.value = ''; input.type = 'password'; tog.textContent = 'Show'; tog.setAttribute('aria-pressed', 'false'); return v; },
+    focus() { input.focus(); }
+  };
+}
+
+/* ---------- sheets (the forms): one dialog whose content is replaced ---------- */
+const sh = { open: false, from: null, onClose: null, onData: null };
+function openSheet(title, nodes, o) {
+  o = o || {};
+  const box = $('moSheet').firstElementChild;
+  if (!sh.open || !o.keep) sh.from = document.activeElement;
+  sh.onClose = o.onClose || null; sh.onData = o.onData || null;
+  box.replaceChildren(h('div', { class: 'sheet-head' }, h('h2', { id: 'moHead' }, title),
+    h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: () => closeSheet() }, icon('x', 20))), ...nodes);
+  $('moSheet').hidden = false; sh.open = true; H.syncInert();
+  $('moSheet').scrollTop = 0;
+  const first = box.querySelector('input:not([type=hidden]):not([disabled]),select,textarea') || box.querySelector('.icon-btn');
+  if (first) first.focus();
+}
+function closeSheet(silent) {
+  if (!sh.open) return;
+  const cb = sh.onClose; sh.onClose = null; sh.onData = null; sh.open = false;
+  $('moSheet').hidden = true; $('moSheet').firstElementChild.replaceChildren(); H.syncInert();
+  const back = sh.from; sh.from = null;
+  if (back && back.focus && document.contains(back)) back.focus();
+  else { const t = $('btnMoMonth') || $('tab-money'); if (t && t.focus) t.focus(); }
+  if (cb && !silent) cb();
+}
+function formEl(nodes, onSubmit) { return h('form', { novalidate: true, onsubmit: ev => { ev.preventDefault(); onSubmit(ev); } }, ...nodes); }
+function actions(...btns) { return h('div', { class: 'sheet-actions' }, ...btns); }
+const cancelBtn = label => h('button', { type: 'button', class: 'btn', onclick: () => closeSheet() }, label || 'Cancel');
+const saveBtn = label => h('button', { type: 'submit', class: 'btn primary' }, label || 'Save');
+const sp = () => h('span', { class: 'spacer' });
+/* Runs a save with the buttons locked. fn returns true when it is done. */
+async function guarded(st, btns, fn) {
+  if (st.busy) return false;
+  st.busy = true; btns.forEach(b => { b.disabled = true; }); st.set('Saving…', true);
+  let ok = false;
+  try { ok = await fn(); st.busy = false; }
+  catch (e) { st.busy = false; st.set(e && e.code === 'locked' ? 'Money is locked. Unlock it and try again.' : 'Could not save. Try again.'); }
+  if (!ok || !sh.open) { btns.forEach(b => { b.disabled = false; }); if (ok) st.set(''); }
+  else btns.forEach(b => { b.disabled = false; });
+  return ok;
+}
+const savePath = (coll, id, data) => M.money.set(coll + '/' + id, data);
+/* Delete with the page's undo bar. The bar shows no title and no amount. */
+async function removeRecord(coll, id, msg) {
+  const rec = M.money.list(coll).find(x => x.id === id); if (!rec) return;
+  const data = Object.assign({}, rec); delete data.id;
+  await M.money.delete(coll + '/' + id);
+  H.undoOffer({ msg, items: [{ path: 'money/' + coll + '/' + id, restore: () => M.money.set(coll + '/' + id, data) }] });
+}
+
+/* ---------- data ---------- */
+function refreshData() {
+  const m = M.money;
+  M.status = m ? m.status() : null;
+  M.fail = false;
+  if (!m || M.status.state !== 'open') { M.data = null; M.hist = []; M.fc = null; M.skipped = 0; return; }
+  const raw = {};
+  ['accounts', 'months', 'properties', 'payments', 'salary', 'bonuses', 'plan'].forEach(c => { raw[c] = m.list(c); });
+  const set = m.list('settings'), saved = set.find(x => x.id === 'main') || set[0] || null;
+  raw.settings = saved; M.saved = !!saved;
+  M.now = curMonth();
+  try {
+    const c = calc().clean(raw);
+    M.data = c.data; M.skipped = c.skipped.length;
+    M.hist = calc().history(M.data, M.now);
+    M.fc = calc().forecast(M.data, M.now);
+  } catch (e) { M.fail = true; M.data = null; M.hist = []; M.fc = null; }
+}
+const recorded = () => M.hist.filter(r => r.recorded);
+const lastRec = () => { const l = recorded(); return l.length ? l[l.length - 1] : null; };
+const prevOf = r => { const l = recorded(), i = l.findIndex(x => x.month === r.month); return i > 0 ? l[i - 1] : null; };
+const byOrder = (a, b) => (a.order - b.order) || a.name.localeCompare(b.name);
+const isOpenIn = (a, month) => !a.closedFrom || a.closedFrom > month;
+const openAccountsIn = month => M.data.accounts.filter(a => isOpenIn(a, month)).sort(byOrder);
+const accName = id => { const a = M.data.accounts.find(x => x.id === id); return a ? a.name : 'an account'; };
+const theProperty = () => M.data.properties.slice().sort((a, b) => a.id < b.id ? -1 : 1)[0] || null;
+
+async function ensureOpen() {
+  if (M.phase !== 'idle') return;
+  M.phase = 'loading';
+  try {
+    M.money = await window.AltitudeMoney.open(H.state.db);
+    M.unsub = M.money.onChange(onChange);
+    M.phase = 'ready'; refreshData();
+  } catch (e) { M.phase = e && e.code === 'unsupported' ? 'unsupported' : 'error'; }
+  render(H.state.money);
+}
+function onChange() {
+  refreshData();
+  if (sh.open && M.status.state !== 'open') closeSheet(true);
+  else if (sh.open && sh.onData) { try { sh.onData(); } catch (e) {} }
+  render(H.state.money);
+}
+
+/* ---------- the tab ---------- */
+const card = (...kids) => h('div', { class: 'card mo-card' }, ...kids);
+function render(active) {
+  const root = $('money');
+  document.body.classList.toggle('mo-on', !!active);
+  if (!root) return;
+  if (!active) { root.hidden = true; if (M.detach) { M.detach(); M.detach = null; } return; }
+  if (M.phase === 'idle') ensureOpen();
+  root.hidden = false; root.setAttribute('aria-label', 'Money');
+  const st = M.phase === 'ready' ? M.money.status() : { state: M.phase, foreign: 0 };
+  const key = [M.phase, st.state, M.busy, M.msg].join('|');
+  head(true);
+  if (st.state !== 'open' && key === M.lastKey && root.querySelector('input')) return;   // a passphrase may be half typed
+  M.lastKey = key;
+  if (M.detach) { M.detach(); M.detach = null; }
+  let nodes;
+  if (M.phase === 'idle' || M.phase === 'loading') nodes = [card(h('p', { class: 'muted' }, 'Opening Money\u2026'))];
+  else if (M.phase === 'unsupported') nodes = [card(h('h2', null, 'Money is not available here'), h('p', null, 'This browser cannot encrypt your figures, so Money cannot be used in it.'))];
+  else if (M.phase === 'error') nodes = [card(h('h2', null, 'Money could not be opened'), h('p', null, 'Reload the page to try again.'))];
+  else if (st.state === 'none') nodes = [setupCard()];
+  else if (st.state === 'locked') nodes = [unlockCard()];
+  else nodes = appScreen();
+  root.replaceChildren(...nodes);
+  head(true);
+  drawCharts();
+}
+
+/* ---------- locked states ---------- */
+function setupCard() {
+  const p1 = passField('Passphrase', 'new-password'), p2 = passField('Type it again', 'new-password');
+  const msg = h('p', { class: 'status', role: 'alert' }, M.msg);
+  const btn = h('button', { type: 'submit', class: 'btn primary' }, M.busy ? 'Setting passphrase\u2026' : 'Set passphrase');
+  btn.disabled = M.busy;
+  return card(
+    h('h2', { class: 'mo-h' }, 'Keep your finances beside your journey'),
+    h('p', null, 'Your figures are encrypted on this device before they sync. Choose a passphrase that only you know.'),
+    formEl([p1.el, p2.el, h('p', { class: 'sec-note' }, RULE), h('p', { class: 'sec-note mo-warn' }, WARN), msg, actions(btn)], () => doSetup(p1, p2)));
+}
+async function doSetup(p1, p2) {
+  if (M.busy) return;
+  let a = p1.take(), b = p2.take();
+  if (a.normalize('NFKC').trim().length < (window.AltitudeMoney.MIN_PASS || 10)) { a = b = ''; M.msg = RULE; render(true); return; }
+  if (a !== b) { a = b = ''; M.msg = 'The two passphrases do not match.'; render(true); return; }
+  M.busy = true; M.msg = ''; render(true); await frame();
+  try { await M.money.create(a); }
+  catch (e) {
+    M.msg = e && e.code === 'sync_first' ? CANNOT_SYNC : e && e.code === 'weak' ? RULE
+      : e && e.code === 'exists' ? 'Money was already set up on another device. Enter its passphrase to unlock it.' : 'Could not set up Money. Try again.';
+  }
+  a = b = ''; M.busy = false; refreshData(); render(true);
+}
+function unlockCard() {
+  const p = passField('Passphrase', 'current-password');
+  const msg = h('p', { class: 'status', role: 'alert' }, M.msg);
+  const btn = h('button', { type: 'submit', class: 'btn primary' }, M.busy ? 'Unlocking\u2026' : 'Unlock');
+  btn.disabled = M.busy;
+  return card(
+    h('h2', { class: 'mo-h' }, 'Money is locked on this device'),
+    h('p', null, 'Enter your passphrase. You only need to do this once on each device.'),
+    formEl([p.el, msg, actions(btn, sp(), h('button', { type: 'button', class: 'btn small', onclick: () => openErase() }, 'Forgot your passphrase?'))], () => doUnlock(p)));
+}
+async function doUnlock(p) {
+  if (M.busy) return;
+  let pass = p.take();
+  if (!pass) { M.msg = 'Enter your passphrase.'; render(true); return; }
+  M.busy = true; M.msg = ''; render(true); await frame();
+  try { await M.money.unlock(pass); }
+  catch (e) { M.msg = e && e.code === 'wrong' ? WRONG : e && e.code === 'other_key' ? OTHER_KEY : 'Could not unlock. Try again.'; }
+  pass = ''; M.busy = false; refreshData(); render(true);
+}
+
+/* ---------- notices on an open Money ---------- */
+function copyLabel(c) {
+  const id = c.path.split('/')[1], d = c.data || {};
+  if (c.path.indexOf('months/') === 0) return monthLabel(id);
+  return String(d.name || d.label || d.title || 'a record').slice(0, 60);
+}
+function notices() {
+  const st = M.money.status(), out = [];
+  if (st.foreign > 0) {
+    const p = passField('Passphrase', 'current-password'), msg = h('p', { class: 'status', role: 'alert' }, M.msg);
+    const b = h('button', { type: 'submit', class: 'btn small primary' }, M.busy ? 'Unlocking\u2026' : 'Unlock'); b.disabled = M.busy;
+    out.push(h('div', { class: 'banner mo-note' }, h('p', null, OTHER_KEY), formEl([p.el, msg, actions(b)], () => doUnlock(p))));
+  }
+  M.money.copies().forEach(c => {
+    out.push(h('div', { class: 'banner mo-note', role: 'group', 'aria-label': 'Two versions' },
+      h('p', null, 'Two versions of ' + copyLabel(c) + ' were saved on different devices. Choose one to keep.'),
+      h('div', { class: 'sheet-actions' },
+        h('button', { type: 'button', class: 'btn small', onclick: () => M.money.dropCopy(c.id).catch(() => {}) }, 'Keep this device\u2019s version'),
+        h('button', { type: 'button', class: 'btn small', onclick: () => M.money.useCopy(c.id).catch(() => {}) }, 'Use the other version'))));
+  });
+  const bad = st.unreadable + M.skipped;
+  if (bad > 0) out.push(h('div', { class: 'banner mo-note' }, h('p', null, plural(bad, 'saved record', 'saved records') + ' could not be read and ' + (bad === 1 ? 'was' : 'were') + ' left out. Your other figures are not affected.')));
+  if (M.fail) out.push(h('div', { class: 'banner mo-note' }, h('p', null, 'Some figures could not be worked out. Reload the page to try again.')));
+  return out;
+}
+
+/* ---------- open Money ---------- */
+function appScreen() {
+  const nodes = notices();
+  const tabs = h('div', { class: 'mo-sub', role: 'tablist', 'aria-label': 'Money sections' }, SUBS.map(([k, label]) =>
+    h('button', { type: 'button', role: 'tab', class: 'mo-subtab', id: 'mo-tab-' + k, 'aria-selected': String(M.sub === k), 'aria-controls': 'moPanel', tabindex: M.sub === k ? '0' : '-1',
+      onclick: () => { M.sub = k; render(true); const t = $('mo-tab-' + k); if (t) t.focus(); } }, label)));
+  tabs.addEventListener('keydown', ev => {
+    if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+    const ks = SUBS.map(x => x[0]), i = ks.indexOf(M.sub), k = ks[(i + (ev.key === 'ArrowRight' ? 1 : ks.length - 1)) % ks.length];
+    ev.preventDefault(); M.sub = k; render(true); $('mo-tab-' + k).focus();
+  });
+  nodes.push(tabs);
+  const body = M.data ? (M.sub === 'property' ? viewProperty() : M.sub === 'salary' ? viewSalary() : M.sub === 'plan' ? viewPlan() : viewOverview()) : h('p', { class: 'muted' }, 'Nothing to show yet.');
+  nodes.push(h('div', { id: 'moPanel', role: 'tabpanel', 'aria-labelledby': 'mo-tab-' + M.sub, class: 'mo-panel' }, body));
+  nodes.push(h('div', { class: 'sheet-actions mo-foot' }, btn('Lock and security', () => openSecurity())));
+  return nodes;
+}
+function stat(label, value, cls) { return h('div', { class: 'mo-stat' + (cls ? ' ' + cls : '') }, h('span', { class: 'mo-stat-l' }, label), h('span', { class: 'mo-stat-v' }, value)); }
+function headline(kicker, value, sentence) {
+  return h('div', { class: 'mo-head' }, h('p', { class: 'mo-kicker' }, kicker), h('p', { class: 'mo-big' }, value), sentence ? h('p', { class: 'mo-sentence' }, sentence) : null);
+}
+function emptyState(text, ...btns) { return card(h('div', { class: 'mo-empty' }, h('p', null, text), h('div', { class: 'sheet-actions' }, ...btns))); }
+const btn = (label, fn, cls) => h('button', { type: 'button', class: 'btn ' + (cls || ''), onclick: fn }, label);
+function tableToggle(kind, makeHtml) {
+  const on = !!M.table[kind], host = h('div', { class: 'mo-table' });
+  if (on) host.innerHTML = makeHtml();
+  const b = h('button', { type: 'button', class: 'btn small', 'aria-expanded': String(on), onclick: () => { M.table[kind] = !on; render(true); } }, on ? 'Hide table' : 'Show as table');
+  return h('div', { class: 'mo-tablewrap' }, b, host);
+}
+
+/* Overview */
+function sinceSentence(last, prev) {
+  if (!prev) return '';
+  const ch = calc().change(M.data, prev.month, last.month); if (!ch) return '';
+  const when = MONTH_FULL[+prev.month.slice(5, 7) - 1] + (prev.month.slice(0, 4) !== last.month.slice(0, 4) ? ' ' + prev.month.slice(0, 4) : '');
+  let s = ch.total > 0 ? 'Up ' + usd(ch.total) + ' since ' + when : ch.total < 0 ? 'Down ' + usd(-ch.total) + ' since ' + when : 'No change since ' + when;
+  const part = k => (ch.parts.find(p => p.key === k) || { amount: 0 }).amount;
+  if (part('property') > 0 && part('liquid') < 0) s += '. ' + usd(part('property')) + ' moved into property';
+  if (ch.costs > 0 && ch.total <= 0) s += '. ' + usd(ch.costs) + ' went on property costs';
+  return s + '.';
+}
+function viewOverview() {
+  const last = lastRec(), out = h('div', { class: 'mo-view' });
+  if (!last) {
+    out.append(emptyState('Add your first month to see your net worth.', btn('Add accounts', () => openAccountsList()), btn('Update month', () => openMonthForm(), 'primary')));
+    return out;
+  }
+  const prev = prevOf(last);
+  out.append(card(
+    headline('Net worth \u00b7 ' + monthLabel(last.month), usd(last.total), sinceSentence(last, prev)),
+    h('div', { class: 'mo-stats' }, stat('Savings and investments', usd(last.liquid)), stat('Property', usd(last.property)), last.reserved ? stat('Set aside', usd(last.reserved)) : null),
+    M.hist.some(r => !r.recorded) ? h('p', { class: 'sec-note' }, plural(M.hist.filter(r => !r.recorded).length, 'month has', 'months have') + ' no figures. They show as gaps in the chart.') : null));
+  const ranges = h('div', { class: 'mo-ranges', role: 'group', 'aria-label': 'Time range' }, [['1y', '1 year'], ['5y', '5 years'], ['all', 'All']].map(([k, l]) =>
+    h('button', { type: 'button', class: 'btn small', 'aria-pressed': String(M.range === k), onclick: () => { M.range = k; render(true); } }, l)));
+  const readout = h('div', { class: 'mo-readout', id: 'moReadout' }, h('p', { class: 'muted' }, 'Point at or touch the chart to see exact figures.'));
+  out.append(card(h('div', { class: 'mo-chart-head' }, h('h2', { class: 'mo-h2' }, 'Net worth over time'), ranges), h('div', { class: 'mo-chart', id: 'moChart' }), readout,
+    M.fc && M.fc.months.length ? h('p', { class: 'sec-note' }, 'An estimate based on your plan and growth rates. Actual results will differ.') : null,
+    tableToggle('overview', () => mc().table({ kind: 'overview', history: M.hist, forecast: M.fc, range: M.range, now: M.now }))));
+  out.append(accountsBlock(last, prev), monthsBlock());
+  out.append(h('div', { class: 'sheet-actions mo-foot' }, btn('Accounts', () => openAccountsList())));
+  return out;
+}
+function accountsBlock(last, prev) {
+  const sec = card(h('h2', { class: 'mo-h2' }, 'Accounts'));
+  GROUPS.forEach(([g, label]) => {
+    const list = M.data.accounts.filter(a => a.group === g && isOpenIn(a, last.month) && last.byAccount && Object.prototype.hasOwnProperty.call(last.byAccount, a.id)).sort(byOrder);
+    if (!list.length) return;
+    const total = g === 'reserved' ? last.reserved : last.groups[g];
+    sec.append(h('div', { class: 'mo-group' }, h('div', { class: 'mo-group-h' }, h('h3', null, label), h('span', { class: 'mo-num' }, usd(total))),
+      h('ul', { class: 'mo-list' }, list.map(a => {
+        const now = last.byAccount[a.id], was = prev && prev.byAccount ? prev.byAccount[a.id] : null;
+        const d = was == null ? null : now - was;
+        return h('li', null, h('span', { class: 'mo-li-name' }, a.name), h('span', { class: 'mo-num' }, usd(now)),
+          d == null ? h('span', { class: 'mo-chg muted' }, 'New') : h('span', { class: 'mo-chg' + (d === 0 ? ' muted' : '') }, d === 0 ? 'No change' : (d > 0 ? 'Up ' : 'Down ') + usd(Math.abs(d))));
+      }))));
+  });
+  if (M.data.accounts.some(a => a.group === 'reserved' && isOpenIn(a, last.month))) sec.append(h('p', { class: 'sec-note' }, 'Set aside: Reserved for a payment that has not been made. Counted in your net worth, not in savings.'));
+  return sec;
+}
+function monthsBlock() {
+  const list = recorded().slice().reverse(), many = list.length > 6 && !M.allMonths, shown = many ? list.slice(0, 6) : list;
+  return card(h('h2', { class: 'mo-h2' }, 'Recorded months'),
+    h('ul', { class: 'mo-list' }, shown.map(r => h('li', null, h('span', { class: 'mo-li-name' }, monthLabel(r.month), r.note ? h('span', { class: 'muted mo-sub-t' }, r.note) : null),
+      h('span', { class: 'mo-num' }, usd(r.total)), h('button', { type: 'button', class: 'btn small', 'aria-label': 'Edit ' + monthLabel(r.month), onclick: () => openMonthForm({ month: r.month }) }, 'Edit')))),
+    many ? btn('Show all ' + list.length + ' months', () => { M.allMonths = true; render(true); }, 'small') : null);
+}
+function markers() {
+  const out = [];
+  H.moments().forEach(e => {
+    if (e.track === 'career' && (e.type === 'promotion' || e.type === 'role') && /^\d{4}-\d{2}$/.test(e.date)) out.push({ id: 'm:' + e.id, month: e.date, icon: e.type === 'promotion' ? 'up' : 'swap', label: e.title, kind: 'career' });
+  });
+  M.data.properties.forEach(p => {
+    if (p.bookedOn) out.push({ id: 'p:' + p.id + ':booked', month: p.bookedOn.slice(0, 7), icon: 'home', label: 'Property booked', kind: 'property' });
+    const k = p.keysOn ? p.keysOn.slice(0, 7) : p.keysExpected;
+    if (k) out.push({ id: 'p:' + p.id + ':keys', month: k, icon: 'home', label: p.keysOn ? 'Keys received' : 'Keys expected', kind: 'property' });
+  });
+  return out;
+}
+function markerAction(id) {
+  if (id.indexOf('m:') === 0) H.openMoment(id.slice(2));
+  else if (id.indexOf('p:') === 0) { M.sub = 'property'; render(true); const t = $('mo-tab-property'); if (t) t.focus(); }
+}
+const HINT = 'Point at or touch the chart to see exact figures.';
+function readoutRows(el, title, rows) {
+  el.replaceChildren(h('p', { class: 'mo-ro-t' }, title), h('dl', { class: 'mo-ro' }, rows.map(r => h('div', null, h('dt', null, r[0]), h('dd', null, r[1])))));
+}
+function overviewReadout(months, i) {
+  const el = $('moReadout'); if (!el) return;
+  if (i == null) { el.replaceChildren(h('p', { class: 'muted' }, HINT)); return; }
+  const m = months[i]; if (!m) return;
+  const row = M.hist.find(r => r.month === m.month), fi = M.fc ? M.fc.months.indexOf(m.month) : -1;
+  if (row && row.recorded) readoutRows(el, monthLabel(m.month), [['Savings and investments', usd(row.liquid)], ['Property', usd(row.property)]].concat(row.reserved ? [['Set aside', usd(row.reserved)]] : [], [['Net worth', usd(row.total)]]));
+  else if (fi >= 0) readoutRows(el, monthLabel(m.month) + ' \u00b7 estimate', [['Low', usd(M.fc.low[fi].total)], ['Middle', usd(M.fc.mid[fi].total)], ['High', usd(M.fc.high[fi].total)]]);
+  else el.replaceChildren(h('p', { class: 'mo-ro-t' }, monthLabel(m.month)), h('p', { class: 'muted' }, 'No figures were recorded for this month.'));
+}
+
+/* Property */
+function viewProperty() {
+  const p = theProperty(), out = h('div', { class: 'mo-view' });
+  if (!p) { out.append(emptyState('Add your property to see how much is paid and what is next.', btn('Add property', () => openPropertyForm(), 'primary'))); return out; }
+  const r = calc().property(M.data, p.id, M.now), last = lastRec();
+  if (!r) return out;
+  const paid = r.paid != null ? r.paid : r.paidCash + r.paidCpf + r.paidLoan;
+  const bar = { paidCash: r.paidCash, paidCpf: r.paidCpf, setAside: last ? last.reserved : 0, loan: r.paidLoan, price: r.price };
+  const barBox = h('div', { class: 'mo-bar' }); barBox.innerHTML = mc().propertyBar(bar);
+  out.append(card(
+    headline(p.name || 'Property', r.pctPaid + '% paid', usd(paid) + ' of ' + usd(r.price)),
+    barBox,
+    tableToggle('property', () => mc().table(Object.assign({ kind: 'property' }, bar))),
+    h('div', { class: 'mo-stats' }, stat('Counted in net worth', usd(r.worth)), r.loanBalance ? stat('Bank loan balance', usd(r.loanBalance)) : null),
+    h('dl', { class: 'mo-facts' }, p.bookedOn ? factRow('Booked', dayLabel(p.bookedOn)) : null,
+      p.keysOn ? factRow('Keys received', dayLabel(p.keysOn)) : p.keysExpected ? factRow('Keys expected', monthLong(p.keysExpected)) : null),
+    h('div', { class: 'sheet-actions' }, btn('Edit property', () => openPropertyForm(p.id)), btn('Market estimates', () => openSeriesForm(p.id, 'values')), btn('Loan balances', () => openSeriesForm(p.id, 'loanBalances')))));
+  const steps = r.schedule.filter(x => x.kind !== 'cost'), costs = r.schedule.filter(x => x.kind === 'cost');
+  const nextPay = (steps.find(x => !x.paid) || {}).id;
+  out.append(card(h('div', { class: 'mo-chart-head' }, h('h2', { class: 'mo-h2' }, 'Payments'), btn('Add a payment', () => openPaymentForm({ propertyId: p.id }), 'small primary')),
+    steps.length ? h('ol', { class: 'mo-steps' }, steps.map(x => stepRow(x, x.paid ? 'done' : x.id === nextPay ? 'next' : 'later'))) : h('p', { class: 'muted' }, 'No payments yet. Add the ones you have made and the ones you expect.')));
+  if (r.issues.length) out.append(h('div', { class: 'banner mo-note' }, h('p', null, plural(r.issues.length, 'payment is', 'payments are') + ' marked as paid without a date, so ' + (r.issues.length === 1 ? 'it is' : 'they are') + ' not counted yet. Open it and add the date.')));
+  if (costs.length) out.append(card(h('h2', { class: 'mo-h2' }, 'Costs'), h('p', { class: 'sec-note' }, 'Already spent. Not counted in net worth.'),
+    h('ol', { class: 'mo-steps' }, costs.map(x => stepRow(x, x.paid ? 'done' : 'later')))));
+  return out;
+}
+const factRow = (a, b) => h('div', null, h('dt', null, a), h('dd', null, b));
+const SRC = { cash: 'Cash', cpf: 'CPF', loan: 'Bank loan' };
+function stepRow(x, kind) {
+  const when = x.paid ? (x.date ? dayLabel(x.date) : 'Date to be confirmed') : x.due ? 'Expected ' + monthLong(x.due) : 'Date to be confirmed';
+  const state = kind === 'done' ? 'Paid' : kind === 'next' ? 'Next' : 'Later';
+  return h('li', { class: 'mo-step ' + kind }, h('span', { class: 'mo-step-ic', role: 'img', 'aria-label': state }, icon(kind === 'done' ? 'check' : kind === 'next' ? 'clock' : 'dot', 18)),
+    h('span', { class: 'mo-step-t' }, h('span', { class: 'mo-step-n' }, x.label || (x.kind === 'cost' ? 'Cost' : 'Payment')), h('span', { class: 'muted' }, when + ' \u00b7 ' + (SRC[x.source] || ''))),
+    h('span', { class: 'mo-num' }, usd(x.amount)),
+    h('button', { type: 'button', class: 'btn small', 'aria-label': 'Edit ' + (x.label || 'payment'), onclick: () => openPaymentForm({ id: x.id }) }, 'Edit'));
+}
+
+/* Salary */
+function viewSalary() {
+  const out = h('div', { class: 'mo-view' }), e = calc().earnings(M.data, M.now), ys = e.years;
+  if (!ys.length) {
+    out.append(emptyState('Add your pay to see how it has grown.', btn('Add a pay record', () => openSalaryForm(), 'primary'), btn('Add a bonus', () => openBonusForm())));
+    return out;
+  }
+  const y = ys[ys.length - 1];
+  const sentence = y.partial ? 'So far in ' + y.year : y.changePct != null ? (y.changePct === 0 ? 'No change from ' : (y.changePct > 0 ? 'Up ' : 'Down ') + Math.abs(y.changePct) + '% from ') + (y.year - 1) : '';
+  out.append(card(headline('Earned in ' + y.year, usd(y.total), sentence),
+    h('div', { class: 'mo-chart', id: 'moChart' }), h('div', { class: 'mo-readout', id: 'moReadout' }, h('p', { class: 'muted' }, HINT)),
+    ys.some(x => x.partial) ? h('p', { class: 'sec-note' }, 'Part year: the year is not finished, or your first record starts after January.') : null,
+    tableToggle('salary', () => mc().table({ kind: 'salary', earnings: e }))));
+  const sal = M.data.salary.slice().sort((a, b) => a.from < b.from ? 1 : -1), bon = M.data.bonuses.slice().sort((a, b) => a.paidOn < b.paidOn ? 1 : -1);
+  out.append(card(h('div', { class: 'mo-chart-head' }, h('h2', { class: 'mo-h2' }, 'Pay records'), btn('Add a pay record', () => openSalaryForm(), 'small primary')),
+    h('ul', { class: 'mo-list' }, sal.map(s => h('li', null, h('span', { class: 'mo-li-name' }, monthLabel(s.from) + ' \u00b7 ' + (s.title || 'Pay'), h('span', { class: 'muted mo-sub-t' }, 'Per month')), h('span', { class: 'mo-num' }, usd(s.monthly)),
+      h('button', { type: 'button', class: 'btn small', 'aria-label': 'Edit pay from ' + monthLabel(s.from), onclick: () => openSalaryForm(s.id) }, 'Edit'))))));
+  out.append(card(h('div', { class: 'mo-chart-head' }, h('h2', { class: 'mo-h2' }, 'Bonuses'), btn('Add a bonus', () => openBonusForm(), 'small primary')),
+    bon.length ? h('ul', { class: 'mo-list' }, bon.map(b => h('li', null, h('span', { class: 'mo-li-name' }, monthLabel(b.paidOn) + ' \u00b7 ' + (b.kind === 'shares' ? 'Shares' : 'Cash')), h('span', { class: 'mo-num' }, usd(b.amount)),
+      h('button', { type: 'button', class: 'btn small', 'aria-label': 'Edit bonus from ' + monthLabel(b.paidOn), onclick: () => openBonusForm(b.id) }, 'Edit')))) : h('p', { class: 'muted' }, 'No bonuses added.')));
+  return out;
+}
+function salaryReadout(years, i, e) {
+  const el = $('moReadout'); if (!el) return;
+  if (i == null) { el.replaceChildren(h('p', { class: 'muted' }, HINT)); return; }
+  const y = years[i] && e.years.find(x => x.year === years[i].year); if (!y) return;
+  const rows = [['Base pay', usd(y.base)], ['Bonus in cash', usd(y.bonusCash)], ['Bonus in shares', usd(y.bonusShares)], ['Total', usd(y.total)]];
+  if (!y.partial && y.changePct != null) rows.push(['On the year before', y.changePct === 0 ? 'No change' : (y.changePct > 0 ? 'Up ' : 'Down ') + Math.abs(y.changePct) + '%']);
+  readoutRows(el, y.year + (y.partial ? ' \u00b7 Part year' : ''), rows);
+}
+
+/* Plan */
+const ISSUE = {
+  noDueMonth: n => 'The payment \u201c' + n + '\u201d has no expected month. Open it in Property and choose one.',
+  noAccount: n => 'The payment \u201c' + n + '\u201d has no account. Open it in Property and choose where the money comes from.',
+  overdue: n => 'The payment \u201c' + n + '\u201d is past its expected month. It is counted next month. Mark it as paid, or change its month.',
+  missingProperty: n => 'The payment \u201c' + n + '\u201d belongs to a property that is not saved. Add the property again, or remove the payment.',
+  paidWithoutDate: n => 'The payment \u201c' + n + '\u201d is marked as paid but has no date. Open it and add the date.',
+  paymentOnClosedAccount: n => 'The payment \u201c' + n + '\u201d uses a closed account, so it is left out. Choose an open account.',
+  missingAccount: n => '\u201c' + n + '\u201d uses an account that is not saved. Open it and choose an account.',
+  planOnClosedAccount: n => '\u201c' + n + '\u201d uses a closed account, so it is left out. Choose an open account, or reopen the account.',
+  noRepaymentAccount: n => 'Loan repayments for \u201c' + n + '\u201d have no account to come from. Choose one in the property details.'
+};
+function issueText(i) {
+  const f = ISSUE[i.type]; if (!f) return '';
+  let name = '';
+  if (i.paymentId) { const p = M.data.payments.find(x => x.id === i.paymentId); name = p ? p.label || 'Payment' : 'Payment'; }
+  else if (i.planId) { const p = M.data.plan.find(x => x.id === i.planId); name = p ? p.label || 'Plan item' : 'Plan item'; }
+  else if (i.propertyId) { const p = M.data.properties.find(x => x.id === i.propertyId); name = p ? p.name || 'Property' : 'Property'; }
+  return f(name);
+}
+const CASE = { low: 'low', mid: 'middle', high: 'high' };
+const pctText = v => (v < 0 ? '\u2212' : '') + Math.abs(v) + '%';
+function viewPlan() {
+  const out = h('div', { class: 'mo-view' }), fc = M.fc, warn = [];
+  if (fc) {
+    const same = new Map();   // the three estimates often say the same thing: say it once
+    fc.shortfalls.forEach(s => { const t = accName(s.accountId) + ' would run short in ' + monthLong(s.month) + ' by about ' + usd(s.amount); same.set(t, (same.get(t) || []).concat(CASE[s.case])); });
+    same.forEach((c, t) => warn.push(t + (c.length === 3 ? ', whichever growth rate applies.' : ' (' + c.join(' and ') + (c.length > 1 ? ' estimates).' : ' estimate).'))));
+    const iss = fc.issues.map(issueText).filter(Boolean);
+    if (iss.length) { warn.push('The forecast is incomplete: ' + plural(iss.length, 'item needs', 'items need') + ' attention.'); iss.forEach(t => warn.push(t)); }
+  }
+  if (warn.length) out.append(h('div', { class: 'banner mo-warnbox', role: 'group', 'aria-label': 'Forecast warnings' }, h('ul', { class: 'mo-warn-list' }, warn.map(t => h('li', null, t)))));
+  const planCard = (title, dir) => {
+    const items = M.data.plan.filter(x => x.dir === dir);
+    return card(h('div', { class: 'mo-chart-head' }, h('h2', { class: 'mo-h2' }, title), btn('Add', () => openPlanForm({ dir }), 'small primary')),
+      items.length ? h('ul', { class: 'mo-list' }, items.map(x => h('li', null,
+        h('span', { class: 'mo-li-name' }, x.label || 'Untitled', h('span', { class: 'muted mo-sub-t' }, accName(x.accountId) + ' \u00b7 ' + (x.every === 'year' ? 'Every year' : 'Every month') + ' \u00b7 from ' + monthLabel(x.start) + (x.end ? ' to ' + monthLabel(x.end) : ''))),
+        h('span', { class: 'mo-num' }, usd(x.amount)), h('button', { type: 'button', class: 'btn small', 'aria-label': 'Edit ' + (x.label || 'plan item'), onclick: () => openPlanForm({ id: x.id }) }, 'Edit'))))
+        : h('p', { class: 'muted' }, dir === 'in' ? 'Nothing yet. Add anything that arrives on a regular basis, such as CPF or a monthly investment.' : 'Nothing yet. Add anything that leaves on a regular basis, such as a monthly bill.'));
+  };
+  out.append(planCard('Money in', 'in'), planCard('Money out', 'out'));
+  const r = M.data.settings.rates;
+  out.append(card(h('div', { class: 'mo-chart-head' }, h('h2', { class: 'mo-h2' }, 'Growth rates'), btn(M.saved ? 'Edit' : 'Choose rates', () => openRatesForm(), M.saved ? 'small' : 'small primary')),
+    h('p', { class: 'sec-note' }, 'Low, Middle, High (yearly growth, before any new money)'),
+    h('div', { class: 'mo-stats' }, stat('Low', pctText(r.low)), stat('Middle', pctText(r.mid)), stat('High', pctText(r.high)), stat('Forecast length', plural(M.data.settings.years, 'year', 'years'))),
+    M.saved ? null : h('p', { class: 'sec-note' }, 'These are starting values, not advice. Choose the rates you want to plan with.'),
+    h('p', { class: 'sec-note' }, 'An estimate based on your plan and growth rates. Actual results will differ.')));
+  return out;
+}
+
+/* ---------- drawing the charts: at the width they have, again when the width or the colours change ---------- */
+function drawCharts() {
+  const box = $('moChart');
+  if (M.detach) { M.detach(); M.detach = null; }
+  if (!box || !M.data) return;
+  const w = Math.floor(box.clientWidth) || 320;
+  M.drawn = w;
+  try {
+    if (M.sub === 'overview') {
+      const res = mc().overview({ history: M.hist, forecast: M.fc, markers: markers(), width: w, range: M.range, now: M.now });
+      box.innerHTML = res.svg;
+      const svg = box.querySelector('svg');
+      if (svg) M.detach = mc().attachReadout(svg, { months: res.months, onMove: i => overviewReadout(res.months, i) });
+      box.onclick = ev => { const g = ev.target.closest && ev.target.closest('.mc-mk'); if (g) markerAction(g.getAttribute('data-id') || ''); };
+      box.onkeydown = ev => { if (ev.key !== 'Enter' && ev.key !== ' ') return; const g = ev.target.closest && ev.target.closest('.mc-mk'); if (g) { ev.preventDefault(); markerAction(g.getAttribute('data-id') || ''); } };
+    } else if (M.sub === 'salary') {
+      const e = calc().earnings(M.data, M.now), res = mc().salary({ earnings: e, width: w });
+      box.innerHTML = res.svg;
+      const svg = box.querySelector('svg');
+      if (svg) M.detach = mc().attachReadout(svg, { years: res.years, onMove: i => salaryReadout(res.years, i, e) });
+    }
+  } catch (e) { box.replaceChildren(h('p', { class: 'muted' }, 'The chart could not be drawn.')); }
+}
+
+/* ---------- form: update a month ---------- */
+function openMonthForm(o) {
+  o = o || {};
+  if (!M.data) return;
+  if (!M.data.accounts.length) {
+    openSheet('Update month', [h('p', null, 'Add your accounts first. Then you can record what each one holds.'), actions(cancelBtn('Not now'), sp(), btn('Add an account', () => openAccountForm(null, { back: () => openMonthForm(o), keep: true }), 'primary'))], { keep: !!o.keep });
+    return;
+  }
+  const d = o.draft || {};
+  const monthF = monthField('Month', { value: o.month || d.month || curMonth() });
+  const asOfBox = h('div'), accBox = h('div', { class: 'mo-accts' }), info = h('p', { class: 'sec-note' }), total = h('p', { class: 'mo-total' });
+  const noteF = textField('Note (optional)', { max: 200, value: d.note || '' });
+  const st = statusLine();
+  const F = { month: '', rows: new Map(), asOf: null };
+  const priorOf = month => { const l = recorded().filter(r => r.month < month); return l.length ? l[l.length - 1] : null; };
+  function updateTotal() {
+    const bal = {}; let ok = true;
+    F.rows.forEach((f, id) => { const r = parseAmount(f.input.value, { negative: true }); if (!r.ok || r.blank) ok = false; else bal[id] = r.cents; });
+    if (!ok || !F.rows.size) { total.textContent = 'Enter every balance to see the total.'; total.className = 'mo-total muted'; return; }
+    try {
+      const months = M.data.months.filter(x => x.id !== F.month).concat([{ id: F.month, balances: bal, asOf: '', note: '' }]);
+      const dd = Object.assign({}, M.data, { properties: [], payments: [], months });
+      const rows = calc().history(dd, F.month > M.now ? F.month : M.now), row = rows.find(r => r.month === F.month);
+      const prev = rows.filter(r => r.recorded && r.month < F.month).pop();
+      let t = 'Total ' + usd(row.total);
+      if (prev) { const ch = calc().change(dd, prev.month, F.month); if (ch) t += ch.total > 0 ? ', up ' + usd(ch.total) : ch.total < 0 ? ', down ' + usd(-ch.total) : ', no change'; }
+      total.textContent = t; total.className = 'mo-total';
+    } catch (e) { total.textContent = ''; }
+  }
+  let draftOn = !!o.draft;
+  function load(month, texts) {
+    F.month = month;
+    const dv = draftOn ? d.vals : null, dd0 = draftOn ? d : null; draftOn = false;
+    const existing = M.data.months.find(m => m.id === month), prior = priorOf(month);
+    const maxDay = month === M.now ? dayNow() : month + '-' + pad2(lastDayOf(month));
+    let day = existing ? (existing.asOf || month + '-' + pad2(lastDayOf(month))) : maxDay;
+    if (day > maxDay) day = maxDay;
+    if (dd0 && dd0.asOf && dd0.month === month && dd0.asOf.slice(0, 7) === month && dd0.asOf <= maxDay) day = dd0.asOf;
+    F.asOf = dayField('Balances as of', { value: day, min: month + '-01', max: maxDay, help: 'Payments made after this date are counted next month.',
+      minMsg: 'Choose a day in ' + monthLong(month) + '.', maxMsg: month === M.now ? 'Balances cannot be taken on a day that has not happened yet.' : 'Choose a day in ' + monthLong(month) + '.' });
+    asOfBox.replaceChildren(F.asOf.el);
+    info.textContent = existing ? monthLabel(month) + ' is already recorded. You are editing it.' : prior ? 'Last month\u2019s balances are filled in. Change what has moved.' : 'Enter what each account holds.';
+    F.rows = new Map(); accBox.replaceChildren();
+    const accts = openAccountsIn(month);
+    GROUPS.forEach(([g, label]) => {
+      const list = accts.filter(a => a.group === g); if (!list.length) return;
+      const fs = h('fieldset', { class: 'mo-grp' }, h('legend', null, label), g === 'reserved' ? h('p', { class: 'sec-note' }, 'Reserved for a payment that has not been made. Counted in your net worth, not in savings.') : null);
+      list.forEach(a => {
+        const typed = texts && texts[a.id] != null ? texts[a.id] : dv && dv[a.id] != null ? dv[a.id] : null;
+        const start = existing ? existing.balances[a.id] : prior && prior.byAccount ? prior.byAccount[a.id] : undefined;
+        const f = amountField(a.name, { cents: typeof start === 'number' ? start : null, negative: g === 'cash' });
+        if (typed != null) f.input.value = typed;
+        f.onType = updateTotal; f.input.addEventListener('blur', updateTotal);
+        F.rows.set(a.id, f); fs.append(f.el);
+      });
+      accBox.append(fs);
+    });
+    if (!texts && !dd0) noteF.input.value = existing ? existing.note || '' : '';
+    updateTotal();
+  }
+  const texts = () => { const t = {}; F.rows.forEach((f, id) => { t[id] = f.input.value; }); return t; };
+  const monthChanged = () => { const m = monthF.read(); if (m && m !== F.month) load(m, null); };
+  monthF.sel.addEventListener('change', monthChanged);
+  monthF.yr.addEventListener('input', () => { if (/^\d{4}$/.test(monthF.yr.value.trim())) monthChanged(); });
+  load(monthF.read() || curMonth(), null);
+
+  const del = h('button', { type: 'button', class: 'btn danger' }, 'Delete');
+  const saveB = saveBtn('Save');
+  const exists = () => M.data.months.some(m => m.id === F.month);
+  del.addEventListener('click', async () => {
+    if (!exists()) return;
+    const m = F.month; closeSheet(); await removeRecord('months', m, 'Month deleted.').catch(() => {});
+  });
+  const manage = btn('Add or change accounts', () => {
+    const snap = { month: F.month, vals: texts(), note: noteF.input.value, asOf: F.asOf.input.value };
+    openAccountsList({ back: () => openMonthForm({ draft: snap, keep: true }), keep: true });
+  }, 'small');
+  const form = formEl([
+    monthF.el, info, asOfBox, accBox, manage, total, noteF.el, st.el,
+    actions(o.month ? del : null, sp(), cancelBtn(), saveB)
+  ], async () => {
+    const month = monthF.read(); if (!month) return;
+    if (month > curMonth()) { setErr(monthF, 'Choose the current month or an earlier one.'); return; }
+    if (month !== F.month) load(month, null);
+    const day = F.asOf.read(); if (day == null) return;
+    const bal = Object.assign({}, (M.data.months.find(m => m.id === month) || { balances: {} }).balances);
+    let bad = null;
+    F.rows.forEach((f, id) => { const r = f.read(); if (r == null) { if (!bad) bad = f; } else bal[id] = r.cents; });
+    if (bad) { bad.input.focus(); return; }
+    await guarded(st, [saveB], async () => {
+      await savePath('months', month, { balances: bal, asOf: day === month + '-' + pad2(lastDayOf(month)) ? '' : day, note: noteF.read() || '' });
+      closeSheet(); return true;
+    });
+  });
+  openSheet('Update month', [form], { keep: !!o.keep, onData: () => { if (!sh.open) return; const t = texts(), day = F.asOf.input.value; load(F.month, t); F.asOf.input.value = day; } });
+}
+
+/* ---------- accounts ---------- */
+const GROUP_OPTS = GROUPS.map(g => [g[0], g[1]]);
+function openAccountsList(o) {
+  o = o || {};
+  const nodes = [];
+  const all = M.data.accounts.slice().sort(byOrder);
+  GROUPS.forEach(([g, label]) => {
+    const list = all.filter(a => a.group === g); if (!list.length) return;
+    nodes.push(h('div', { class: 'mo-group' }, h('h3', null, label), h('ul', { class: 'mo-list' }, list.map((a, i) => h('li', null,
+      h('span', { class: 'mo-li-name' }, a.name, a.closedFrom ? h('span', { class: 'muted mo-sub-t' }, 'Closed from ' + monthLabel(a.closedFrom)) : (a.grows ? h('span', { class: 'muted mo-sub-t' }, 'Growth rates apply') : null)),
+      h('button', { type: 'button', class: 'btn small', 'aria-label': 'Move ' + a.name + ' up', disabled: i === 0, onclick: () => moveAccount(list, i, -1, o) }, '\u2191'),
+      h('button', { type: 'button', class: 'btn small', 'aria-label': 'Move ' + a.name + ' down', disabled: i === list.length - 1, onclick: () => moveAccount(list, i, 1, o) }, '\u2193'),
+      h('button', { type: 'button', class: 'btn small', 'aria-label': 'Edit ' + a.name, onclick: () => openAccountForm(a.id, { back: () => openAccountsList(o), keep: true }) }, 'Edit'))))));
+  });
+  if (!all.length) nodes.push(h('p', { class: 'muted' }, 'No accounts yet. Add the places where you keep money, such as a bank account or an investment account.'));
+  nodes.push(actions(sp(), h('button', { type: 'button', class: 'btn', onclick: () => closeSheet() }, 'Done'), btn('Add an account', () => openAccountForm(null, { back: () => openAccountsList(o), keep: true }), 'primary')));
+  openSheet('Accounts', nodes, { keep: !!o.keep, onClose: o.back, onData: () => { if (sh.open) openAccountsList(Object.assign({}, o, { keep: true })); } });
+}
+async function moveAccount(list, i, dir, o) {
+  const j = i + dir; if (j < 0 || j >= list.length) return;
+  const order = list.map((a, k) => k * 10);
+  [order[i], order[j]] = [order[j], order[i]];
+  try {
+    for (let k = 0; k < list.length; k++) if (list[k].order !== order[k]) await savePath('accounts', list[k].id, accountData(list[k], { order: order[k] }));
+  } catch (e) {}
+}
+const accountData = (a, over) => Object.assign({ name: a.name, group: a.group, grows: a.grows, order: a.order, closedFrom: a.closedFrom || '' }, over || {});
+function openAccountForm(id, o) {
+  o = o || {};
+  const a = id ? M.data.accounts.find(x => x.id === id) : null;
+  const nameF = textField('Name', { max: 40, value: a ? a.name : '', required: true, reqMsg: 'Give this account a name.' });
+  const groupF = selectField('Group', GROUP_OPTS, a ? a.group : 'cash');
+  const setHelp = h('p', { class: 'sec-note' }, 'Set aside for property: Reserved for a payment that has not been made. Counted in your net worth, not in savings.');
+  const growsF = checkField('Growth rates apply', { checked: a ? a.grows : false, help: 'The forecast grows this account at the growth rates you choose in Plan.' });
+  const st = statusLine(), saveB = saveBtn('Save');
+  const back = () => { if (o.back) o.back(); else closeSheet(); };
+  const showHelp = () => { setHelp.hidden = groupF.read() !== 'reserved'; };
+  groupF.input.addEventListener('change', showHelp); showHelp();
+  const extra = [];
+  if (a) {
+    const closeMonth = monthField('Close from', { value: curMonth() });
+    const confirmBox = h('div');
+    if (a.closedFrom) {
+      extra.push(h('div', { class: 'mo-close' }, h('p', null, 'Closed from ' + monthLabel(a.closedFrom) + '. Its history is kept.'),
+        btn('Reopen account', async () => { try { await savePath('accounts', a.id, accountData(a, { closedFrom: '' })); back(); } catch (e) { st.set('Could not save. Try again.'); } })));
+    } else {
+      extra.push(h('div', { class: 'mo-close' }, h('p', null, 'Close account. Its history is kept, and you can reopen it at any time.'), closeMonth.el, confirmBox,
+        btn('Close account', () => {
+          const m = closeMonth.read(); if (!m) return;
+          const prior = recorded().filter(r => r.month <= m).pop(), bal = prior && prior.byAccount && prior.byAccount[a.id] ? prior.byAccount[a.id] : 0;
+          const later = M.data.months.some(x => x.id >= m && x.balances[a.id]);
+          const doClose = async () => {
+            try {
+              for (const mo of M.data.months.filter(x => x.id >= m && x.balances[a.id])) await savePath('months', mo.id, { balances: Object.assign({}, mo.balances, { [a.id]: 0 }), asOf: mo.asOf, note: mo.note });
+              await savePath('accounts', a.id, accountData(a, { closedFrom: m })); back();
+            } catch (e) { st.set('Could not save. Try again.'); }
+          };
+          if (!bal && !later) { doClose(); return; }
+          confirmBox.replaceChildren(h('p', { class: 'status', role: 'alert' }, a.name + ' still holds ' + usd(bal) + '. Closing it records 0 from ' + monthLabel(m) + '.'),
+            actions(btn('Keep open', () => confirmBox.replaceChildren(), 'small'), btn('Record 0 and close', doClose, 'small danger')));
+        }, 'danger')));
+    }
+  }
+  const form = formEl([nameF.el, groupF.el, setHelp, growsF.el, ...extra, st.el, actions(sp(), h('button', { type: 'button', class: 'btn', onclick: back }, 'Cancel'), saveB)], async () => {
+    const name = nameF.read(); if (name == null) { nameF.input.focus(); return; }
+    if (M.data.accounts.some(x => x.id !== id && x.name.toLowerCase() === name.toLowerCase())) { setErr(nameF, 'You already have an account with this name.'); nameF.input.focus(); return; }
+    await guarded(st, [saveB], async () => {
+      const order = a ? a.order : M.data.accounts.reduce((m, x) => Math.max(m, x.order), -10) + 10;
+      await savePath('accounts', id || newId('a'), { name, group: groupF.read(), grows: growsF.read(), order, closedFrom: a ? a.closedFrom || '' : '' });
+      back(); return true;
+    });
+  });
+  openSheet(a ? 'Edit account' : 'Add an account', [form], { keep: !!o.keep });
+}
+
+/* ---------- property ---------- */
+function openPropertyForm(id) {
+  const p = id ? M.data.properties.find(x => x.id === id) : null;
+  const nameF = textField('Name', { max: 60, value: p ? p.name : '', required: true, reqMsg: 'Give the property a name.' });
+  const priceF = amountField('Price', { cents: p ? p.price : null });
+  const bookF = dayField('Booked on', { value: p ? p.bookedOn : '' });
+  const keysOnF = dayField('Keys received on', { value: p ? p.keysOn : '', optional: true, help: 'Leave empty until you have the keys.' });
+  const keysExpF = monthField('Keys expected in', { value: p ? p.keysExpected : '', blank: 'Not set' });
+  const accts = openAccountsIn('9999-12');
+  const payF = selectField('Pay loan repayments from', [['', 'Not chosen']].concat(accts.map(a => [a.id, a.name])), p ? p.payFrom : '');
+  const loanC = checkField('I have a bank loan', { checked: !!(p && p.loan) });
+  const rateF = pctField('Yearly interest rate (%)', { value: p && p.loan ? p.loan.ratePct : '', lo: 0, hi: 30 });
+  const termF = intField('Loan term in months', { value: p && p.loan ? p.loan.termMonths : '', lo: 1, hi: 600, help: 'For example, 300 for 25 years.' });
+  const loanBox = h('div', { class: 'mo-loan' }, rateF.el, termF.el);
+  const showLoan = () => { loanBox.hidden = !loanC.input.checked; };
+  loanC.input.addEventListener('change', showLoan); showLoan();
+  const st = statusLine(), saveB = saveBtn('Save');
+  const form = formEl([nameF.el, priceF.el, bookF.el, keysOnF.el, keysExpF.el, payF.el, loanC.el, loanBox, st.el, actions(sp(), cancelBtn(), saveB)], async () => {
+    const name = nameF.read(), price = priceF.read(), booked = bookF.read(), keysOn = keysOnF.read(), keysExp = keysExpF.read();
+    let rate = null, term = null;
+    if (loanC.read()) { rate = rateF.read(); term = termF.read(); }
+    if (name == null || price == null || booked == null || keysOn == null || keysExp == null || (loanC.read() && (rate == null || term == null))) return;
+    if (price.cents <= 0) { setErr(priceF, 'Enter the price of the property.'); return; }
+    await guarded(st, [saveB], async () => {
+      await savePath('properties', id || newId('h'), { name, price: price.cents, bookedOn: booked, keysOn, keysExpected: keysOn ? '' : keysExp, values: p ? p.values : [], loan: loanC.read() ? { ratePct: rate, termMonths: term } : null,
+        loanBalances: p ? p.loanBalances : [], payFrom: payF.read() });
+      closeSheet(); return true;
+    });
+  });
+  openSheet(p ? 'Edit property' : 'Add property', [form]);
+}
+function openPaymentForm(o) {
+  o = o || {};
+  const p = o.id ? M.data.payments.find(x => x.id === o.id) : null, prop = p ? p.propertyId : o.propertyId;
+  const keep = o.keepFrom || {};
+  const labelF = textField('Name', { max: 60, value: p ? p.label : '', required: true, reqMsg: 'Name this payment, for example Stage 2.' });
+  const kindF = selectField('What is it?', [['price', 'Part of the price'], ['cost', 'A cost, such as stamp duty or fees']], p ? p.kind : keep.kind || 'price');
+  const amtF = amountField('Amount', { cents: p ? p.amount : null });
+  const srcF = selectField('Paid from', [['cash', 'Cash'], ['cpf', 'CPF'], ['loan', 'Bank loan']], p ? p.source : keep.source || 'cash');
+  const accF = selectField('Account', [['', 'No account']].concat(openAccountsIn('9999-12').map(a => [a.id, a.name])), p ? p.accountId : keep.accountId || '', { help: 'Without an account, the forecast leaves this payment out.' });
+  const paidF = selectField('Status', [['no', 'Expected'], ['yes', 'Paid']], p ? (p.paid ? 'yes' : 'no') : keep.paid || 'no');
+  const dateF = dayField('Date paid', { value: p ? p.date : '', max: dayNow(), maxMsg: 'Choose a day that has happened.', optional: true, help: 'A payment marked as paid without a date is not counted yet.' });
+  const dueF = monthField('Expected in', { value: p ? p.due : keep.due || '', blank: 'Not set', help: 'Without an expected month, the forecast leaves this payment out.' });
+  const sync = () => { dateF.el.hidden = paidF.read() !== 'yes'; dueF.el.hidden = paidF.read() === 'yes'; accF.el.hidden = srcF.read() === 'loan'; };
+  paidF.input.addEventListener('change', sync); srcF.input.addEventListener('change', sync); sync();
+  const st = statusLine(); if (keep.msg) st.set(keep.msg, true);
+  const saveB = saveBtn('Save'), againB = h('button', { type: 'button', class: 'btn' }, 'Save and add another');
+  const collect = () => {
+    const label = labelF.read(), amt = amtF.read(), date = paidF.read() === 'yes' ? dateF.read() : '', due = paidF.read() === 'yes' ? '' : dueF.read();
+    if (label == null || amt == null || date == null || due == null) return null;
+    if (amt.cents <= 0) { setErr(amtF, 'Enter an amount above 0.'); return null; }
+    return { propertyId: prop, date, due, label, amount: amt.cents, source: srcF.read(), accountId: srcF.read() === 'loan' ? '' : accF.read(), kind: kindF.read(), paid: paidF.read() === 'yes' };
+  };
+  const del = h('button', { type: 'button', class: 'btn danger' }, 'Delete');
+  del.addEventListener('click', async () => { closeSheet(); await removeRecord('payments', p.id, 'Payment deleted.').catch(() => {}); });
+  const doSave = async again => {
+    const rec = collect(); if (!rec) return;
+    await guarded(st, [saveB, againB], async () => {
+      await savePath('payments', p ? p.id : newId('y'), rec);
+      if (again) openPaymentForm({ propertyId: prop, keep: true, keepFrom: { kind: rec.kind, source: rec.source, accountId: rec.accountId, paid: rec.paid ? 'yes' : 'no', due: rec.due, msg: 'Saved. Add the next payment.' } });
+      else closeSheet();
+      return true;
+    });
+  };
+  againB.addEventListener('click', () => doSave(true));
+  const form = formEl([labelF.el, kindF.el, amtF.el, srcF.el, accF.el, paidF.el, dateF.el, dueF.el, st.el, actions(p ? del : null, sp(), cancelBtn(), p ? null : againB, saveB)], () => doSave(false));
+  openSheet(p ? 'Edit payment' : 'Add a payment', [form], { keep: !!o.keep });
+}
+function openSeriesForm(propId, field) {
+  const p = M.data.properties.find(x => x.id === propId); if (!p) return;
+  const values = field === 'values', key = values ? 'value' : 'balance';
+  const rows = [], list = h('div', { class: 'mo-rows' }), st = statusLine(), saveB = saveBtn('Save');
+  const addRow = e => {
+    const m = monthField('Month', { value: e ? e.month : curMonth() }), a = amountField(values ? 'Estimated value' : 'Balance', { cents: e ? e[key] : null });
+    const row = { m, a, el: h('div', { class: 'mo-row' }, m.el, a.el, h('button', { type: 'button', class: 'btn small danger', onclick: () => { rows.splice(rows.indexOf(row), 1); row.el.remove(); } }, 'Remove')) };
+    rows.push(row); list.append(row.el);
+  };
+  (p[field] || []).slice().sort((x, y) => x.month < y.month ? -1 : 1).forEach(addRow);
+  const form = formEl([h('p', { class: 'sec-note' }, values ? 'Add what the property is worth, month by month. After you get the keys, Altitude counts the latest estimate.' : 'Type the balance from your bank statement. Altitude uses the latest one.'),
+    list, btn('Add a row', () => addRow(null), 'small'), st.el, actions(sp(), cancelBtn(), saveB)], async () => {
+    const out = []; let bad = false;
+    rows.forEach(r => { const m = r.m.read(), a = r.a.read(); if (m == null || a == null || a.blank) { bad = true; return; } out.push({ month: m, [key]: a.cents }); });
+    if (bad) return;
+    if (new Set(out.map(x => x.month)).size !== out.length) { st.set('Each month can only appear once.'); return; }
+    out.sort((x, y) => x.month < y.month ? -1 : 1);
+    await guarded(st, [saveB], async () => {
+      const rec = Object.assign({}, p); delete rec.id; rec[field] = out;
+      await savePath('properties', p.id, rec); closeSheet(); return true;
+    });
+  });
+  openSheet(values ? 'Market estimates' : 'Loan balances', [form]);
+}
+
+/* ---------- pay, bonuses, plan, growth rates ---------- */
+function openSalaryForm(id) {
+  const s = id ? M.data.salary.find(x => x.id === id) : null;
+  const fromF = monthField('From', { value: s ? s.from : '' }), titleF = textField('Role', { max: 60, value: s ? s.title : '', placeholder: 'Associate Vice President' });
+  const amtF = amountField('Monthly base pay', { cents: s ? s.monthly : null }), noteF = textField('Note (optional)', { max: 200, value: s ? s.note : '' });
+  const st = statusLine(), saveB = saveBtn('Save'), del = h('button', { type: 'button', class: 'btn danger' }, 'Delete');
+  del.addEventListener('click', async () => { closeSheet(); await removeRecord('salary', s.id, 'Pay record deleted.').catch(() => {}); });
+  const form = formEl([fromF.el, titleF.el, amtF.el, noteF.el, st.el, actions(s ? del : null, sp(), cancelBtn(), saveB)], async () => {
+    const from = fromF.read(), amt = amtF.read();
+    if (from == null || amt == null) return;
+    await guarded(st, [saveB], async () => { await savePath('salary', id || newId('s'), { from, title: titleF.read() || '', monthly: amt.cents, note: noteF.read() || '' }); closeSheet(); return true; });
+  });
+  openSheet(s ? 'Edit pay record' : 'Add a pay record', [form]);
+}
+function openBonusForm(id) {
+  const b = id ? M.data.bonuses.find(x => x.id === id) : null;
+  const monthF = monthField('Paid in', { value: b ? b.paidOn : '' }), amtF = amountField('Amount', { cents: b ? b.amount : null });
+  const kindF = selectField('Paid as', [['cash', 'Cash'], ['shares', 'Shares']], b ? b.kind : 'cash'), noteF = textField('Note (optional)', { max: 200, value: b ? b.note : '' });
+  const st = statusLine(), saveB = saveBtn('Save'), del = h('button', { type: 'button', class: 'btn danger' }, 'Delete');
+  del.addEventListener('click', async () => { closeSheet(); await removeRecord('bonuses', b.id, 'Bonus deleted.').catch(() => {}); });
+  const form = formEl([monthF.el, amtF.el, kindF.el, noteF.el, st.el, actions(b ? del : null, sp(), cancelBtn(), saveB)], async () => {
+    const paidOn = monthF.read(), amt = amtF.read();
+    if (paidOn == null || amt == null) return;
+    await guarded(st, [saveB], async () => { await savePath('bonuses', id || newId('b'), { paidOn, amount: amt.cents, kind: kindF.read(), note: noteF.read() || '' }); closeSheet(); return true; });
+  });
+  openSheet(b ? 'Edit bonus' : 'Add a bonus', [form]);
+}
+function openPlanForm(o) {
+  o = o || {};
+  const x = o.id ? M.data.plan.find(q => q.id === o.id) : null;
+  const accts = openAccountsIn('9999-12');
+  if (!accts.length) { openSheet('Add to your plan', [h('p', null, 'Add an account first. Each plan item moves money in or out of one account.'), actions(cancelBtn('Not now'))]); return; }
+  const labelF = textField('Name', { max: 60, value: x ? x.label : '', required: true, reqMsg: 'Name this item, for example CPF contribution.' });
+  const dirF = selectField('Direction', [['in', 'Money in'], ['out', 'Money out']], x ? x.dir : o.dir || 'in');
+  const accF = selectField('Account', accts.map(a => [a.id, a.name]), x ? x.accountId : accts[0].id);
+  const amtF = amountField('Amount', { cents: x ? x.amount : null });
+  const everyF = selectField('How often', [['month', 'Every month'], ['year', 'Every year']], x ? x.every : 'month');
+  const startF = monthField('Starts', { value: x ? x.start : '' }), endF = monthField('Ends', { value: x ? x.end : '', blank: 'No end date' });
+  const st = statusLine(), saveB = saveBtn('Save'), del = h('button', { type: 'button', class: 'btn danger' }, 'Delete');
+  del.addEventListener('click', async () => { closeSheet(); await removeRecord('plan', x.id, 'Plan item deleted.').catch(() => {}); });
+  const form = formEl([labelF.el, dirF.el, accF.el, amtF.el, everyF.el, startF.el, endF.el, st.el, actions(x ? del : null, sp(), cancelBtn(), saveB)], async () => {
+    const label = labelF.read(), amt = amtF.read(), start = startF.read(), end = endF.read();
+    if (label == null || amt == null || start == null || end == null) return;
+    if (amt.cents <= 0) { setErr(amtF, 'Enter an amount above 0.'); return; }
+    if (end && end < start) { setErr(endF, 'The end cannot be before the start.'); return; }
+    await guarded(st, [saveB], async () => { await savePath('plan', o.id || newId('l'), { label, accountId: accF.read(), dir: dirF.read(), amount: amt.cents, every: everyF.read(), start, end }); closeSheet(); return true; });
+  });
+  openSheet(x ? 'Edit plan item' : 'Add to your plan', [form]);
+}
+function openRatesForm() {
+  const r = M.data.settings.rates;
+  const lowF = pctField('Low', { value: r.low, lo: -50, hi: 100 }), midF = pctField('Middle', { value: r.mid, lo: -50, hi: 100 }), highF = pctField('High', { value: r.high, lo: -50, hi: 100 });
+  const yrF = intField('Forecast length (years)', { value: M.data.settings.years, lo: 1, hi: 30 });
+  const st = statusLine(), saveB = saveBtn('Save');
+  const form = formEl([h('p', { class: 'sec-note' }, 'Low, Middle, High (yearly growth, before any new money)'), M.saved ? null : h('p', { class: 'sec-note' }, 'These are starting values, not advice. Change them to the rates you want to plan with.'),
+    h('div', { class: 'mo-three' }, lowF.el, midF.el, highF.el), yrF.el, st.el, actions(sp(), cancelBtn(), saveB)], async () => {
+    const low = lowF.read(), mid = midF.read(), high = highF.read(), years = yrF.read();
+    if (low == null || mid == null || high == null || years == null) return;
+    await guarded(st, [saveB], async () => { await savePath('settings', 'main', { rates: { low, mid, high }, years }); closeSheet(); return true; });
+  });
+  openSheet('Growth rates and forecast', [form]);
+}
+
+/* ---------- lock, passphrase, erase ---------- */
+function openSecurity() {
+  openSheet('Lock and security', [
+    h('p', null, 'Locking asks for your passphrase again on this device. Your figures stay saved.'),
+    actions(btn('Lock Money on this device', async () => { closeSheet(); try { await M.money.lock(); } catch (e) {} refreshData(); render(true); }, 'primary')),
+    h('div', { class: 'st-sec' }, h('h3', null, 'Passphrase'), actions(btn('Change passphrase', () => openChangePass({ keep: true })))),
+    h('div', { class: 'st-sec' }, h('h3', null, 'Forgotten or no longer needed'), actions(btn('Erase all money data', () => openErase({ keep: true }), 'danger'))),
+    actions(sp(), cancelBtn('Close'))
+  ]);
+}
+function openChangePass(o) {
+  const a = passField('Current passphrase', 'current-password'), b = passField('New passphrase', 'new-password'), c = passField('Type the new passphrase again', 'new-password');
+  const st = statusLine(), saveB = h('button', { type: 'submit', class: 'btn primary' }, 'Change passphrase');
+  const form = formEl([a.el, b.el, c.el, h('p', { class: 'sec-note' }, RULE), h('p', { class: 'sec-note mo-warn' }, WARN), st.el, actions(sp(), cancelBtn(), saveB)], async () => {
+    if (st.busy) return;
+    let x = a.take(), y = b.take(), z = c.take();
+    if (!x) { st.set('Enter your current passphrase.'); return; }
+    if (y.normalize('NFKC').trim().length < (window.AltitudeMoney.MIN_PASS || 10)) { x = y = z = ''; st.set(RULE); return; }
+    if (y !== z) { x = y = z = ''; st.set('The two passphrases do not match.'); return; }
+    st.busy = true; saveB.disabled = true; saveB.textContent = 'Changing\u2026'; st.set('');
+    await frame();
+    try { await M.money.changePassphrase(x, y); st.busy = false; x = y = z = ''; openSheet('Passphrase changed', [h('p', null, 'Use the new passphrase when you unlock Money on your other devices.'), actions(sp(), btn('Done', () => closeSheet(), 'primary'))], { keep: true }); return; }
+    catch (e) { st.set(e && e.code === 'wrong' ? WRONG : e && e.code === 'weak' ? RULE : e && e.code === 'sync_first' ? CANNOT_SYNC : 'Could not change the passphrase. Try again.'); }
+    x = y = z = ''; st.busy = false; saveB.disabled = false; saveB.textContent = 'Change passphrase';
+  });
+  openSheet('Change passphrase', [form], { keep: !!(o && o.keep) });
+}
+function openErase(o) {
+  const step1 = () => openSheet('Erase all money data', [
+    h('p', null, 'Erase all money data. This removes your figures from every device and cannot be undone.'),
+    h('p', { class: 'sec-note' }, 'This removes your accounts and monthly balances, your property, payments and loan details, your pay records and bonuses, your plan and growth rates, and the passphrase that protects them.'),
+    h('p', { class: 'sec-note' }, 'Encrypted copies may remain in backup files you saved and in the history of your GitHub repository. They cannot be read without your passphrase.'),
+    h('p', { class: 'sec-note' }, 'Your career and life moments and photos are not touched.'),
+    actions(sp(), cancelBtn(), btn('Continue', step2, 'danger'))
+  ], { keep: true });
+  const step2 = () => openSheet('Erase everything?', [
+    h('p', null, 'Everything listed will be erased now, here and on every device that syncs. This cannot be undone.'),
+    h('p', { class: 'status', id: 'moEraseMsg', role: 'alert' }),
+    actions(sp(), cancelBtn('Keep my data'), btn('Erase all money data', async () => {
+      try { await M.money.erase(); } catch (e) { const m = $('moEraseMsg'); if (m) m.textContent = 'Could not erase. Try again.'; return; }
+      closeSheet(); refreshData(); M.msg = ''; render(true);
+    }, 'danger'))
+  ], { keep: true });
+  step1();
+}
+
+/* ---------- share without amounts ---------- */
+/* Only AltitudeCalc.shape output (index numbers), years and percentages go to AltitudeMoneyCharts.shared. */
+/* The parts of a whole on the scale of the whole: where the whole starts is 100. */
+function onScale(whole, part) {
+  const base = whole.find(v => typeof v === 'number' && v !== 0);
+  return base === undefined ? part.map(v => v == null ? null : 0) : calc().shape([base].concat(part)).slice(1);
+}
+function sharedPicture(kind, width) {
+  if (kind === 'salary') {
+    let ys = calc().earnings(M.data, M.now).years;
+    if (ys.length > 1 && ys[0].partial) ys = ys.slice(1);   // growth is measured from the first full year
+    if (!ys.length) return null;
+    const tot = ys.map(y => y.total);
+    return mc().shared({ kind: 'salary', width, shape: {
+      years: ys.map(y => y.year), total: calc().shape(tot), base: onScale(tot, ys.map(y => y.base)),
+      change: ys.map(y => y.partial || y.changePct == null ? null : y.changePct), partial: ys.map(y => !!y.partial) } });
+  }
+  const rows = M.hist, rec = rows.filter(r => r.recorded);
+  if (!rec.length) return null;
+  const first = rows.findIndex(r => r.recorded), list = rows.slice(first);
+  const tot = list.map(r => r.recorded ? r.total : null), n = list.length;
+  const shape = { months: list.map(r => r.month), net: calc().shape(tot), savings: onScale(tot, list.map(r => r.recorded ? r.liquid : null)),
+    property: onScale(tot, list.map(r => r.recorded ? r.total - r.liquid : null)) };
+  const fc = M.fc && M.fc.months.length ? M.fc : null;
+  if (fc) {
+    const tail = k => calc().shape(tot.concat(fc[k].map(x => x.total))).slice(n);
+    shape.fcMonths = fc.months.slice(); shape.low = tail('low'); shape.mid = tail('mid'); shape.high = tail('high');
+  }
+  return mc().shared({ kind: 'overview', width, shape });
+}
+/* The picture is drawn at the colours of the page, so the styles are copied into the drawing before it becomes an image. */
+function svgToImageXml(svgText) {
+  const host = document.createElement('div');
+  host.setAttribute('aria-hidden', 'true'); host.inert = true;
+  host.style.cssText = 'position:fixed;left:-100000px;top:0;visibility:hidden;pointer-events:none';
+  host.innerHTML = svgText; document.body.append(host);
+  try {
+    const svg = host.querySelector('svg'), clone = svg.cloneNode(true);
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    const src = svg.querySelectorAll('*'), dst = clone.querySelectorAll('*');
+    const props = ['fill', 'fill-opacity', 'stroke', 'stroke-opacity', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'opacity', 'font-size', 'font-weight', 'letter-spacing', 'paint-order', 'text-anchor', 'color'];   // not visibility: the place it is drawn in is hidden
+    src.forEach((s, i) => {
+      const cs = getComputedStyle(s); let st = '';
+      props.forEach(p => { const v = cs.getPropertyValue(p); if (v) st += p + ':' + v + ';'; });
+      dst[i].setAttribute('style', st + 'font-family:system-ui,-apple-system,"Segoe UI",sans-serif;');
+    });
+    return { xml: new XMLSerializer().serializeToString(clone), W: +svg.getAttribute('width') || svg.getBoundingClientRect().width, Hh: +svg.getAttribute('height') || svg.getBoundingClientRect().height };
+  } finally { host.remove(); }
+}
+async function pictureBlob(kind, svgText, heading) {
+  const { xml, W, Hh } = svgToImageXml(svgText);
+  const img = new Image();
+  await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('img')); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml); });
+  const root = getComputedStyle(document.documentElement), cv = n => root.getPropertyValue(n).trim() || '#14202B';
+  const pad = 28, headH = 64, ff = 'system-ui,-apple-system,"Segoe UI",sans-serif';
+  const cw = W + pad * 2, ch = Hh + headH + pad * 2, sc = 2;
+  const c = document.createElement('canvas'); c.width = Math.floor(cw * sc); c.height = Math.floor(ch * sc);
+  const g = c.getContext('2d'); g.scale(sc, sc);
+  g.fillStyle = getComputedStyle(document.body).backgroundColor; g.fillRect(0, 0, cw, ch);
+  g.fillStyle = cv('--ink'); g.font = '700 28px ' + ff; g.fillText(heading, pad, pad + 30);
+  g.beginPath(); if (g.roundRect) g.roundRect(pad, pad + headH, W, Hh, 16); else g.rect(pad, pad + headH, W, Hh);
+  g.fillStyle = cv('--surface'); g.fill(); g.strokeStyle = cv('--line'); g.stroke();
+  g.drawImage(img, pad, pad + headH, W, Hh);
+  return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('png')), 'image/png'));
+}
+function openShare() {
+  if (!M.data) return;
+  const kinds = [['trend', 'Net worth trend', !!lastRec()], ['salary', 'Pay growth', calc().earnings(M.data, M.now).years.length > 0]].filter(k => k[2]);
+  if (!kinds.length) { openSheet('Share without amounts', [h('p', null, 'Add your first month to share a picture of your trend.'), actions(sp(), cancelBtn('Close'))]); return; }
+  let kind = kinds[0][0]; const st = statusLine(), prev = h('div', { class: 'mo-share-prev' });
+  const show = () => {
+    prev.replaceChildren();
+    try { const r = sharedPicture(kind, Math.min(560, Math.max(280, ($('moSheet').firstElementChild.clientWidth || 360) - 40))); if (r && r.svg) prev.innerHTML = r.svg; } catch (e) { prev.append(h('p', { class: 'muted' }, 'The picture could not be drawn.')); }
+  };
+  const radios = h('fieldset', { class: 'field' }, h('legend', null, 'What to share'), h('div', { class: 'row2' }, kinds.map(k => {
+    const id = nid('k'), inp = h('input', { type: 'radio', class: 'sr', name: 'mokind', id, value: k[0] }); inp.checked = k[0] === kind;
+    inp.addEventListener('change', () => { kind = k[0]; show(); });
+    return h('div', null, inp, h('label', { class: 'tt', for: id }, k[1]));
+  })));
+  const save = h('button', { type: 'button', class: 'btn primary' }, 'Save picture');
+  save.addEventListener('click', async () => {
+    if (st.busy) return; st.busy = true; save.disabled = true; st.set('Preparing the picture\u2026', true);
+    try {
+      const r = sharedPicture(kind, 720), blob = await pictureBlob(kind, r.svg, kind === 'salary' ? 'Pay growth' : 'Net worth trend');
+      const res = await H.saveFile('altitude-' + (kind === 'salary' ? 'pay' : 'trend') + '-' + H.ymd() + '.png', blob);
+      st.set(res === 'cancelled' ? 'Not saved.' : res === 'again' ? 'Ready. Tap Save picture again.' : 'Picture ready.', res !== 'cancelled');
+    } catch (e) { st.set('Could not make the picture.'); }
+    st.busy = false; save.disabled = false;
+  });
+  openSheet('Share without amounts', [
+    h('p', { class: 'sec-note' }, 'The picture shows the trend and percentages only. Dollar amounts are never included.'),
+    h('p', { class: 'sec-note' }, 'Someone who knows one of your figures could work out the others.'),
+    radios, prev, st.el, actions(sp(), cancelBtn('Close'), save)
+  ]);
+  show();
+}
+
+/* ---------- header buttons, Settings, start ---------- */
+function hideMoney() {
+  setHidden(true); H.leave();
+  const t = document.querySelector('#tabs .tab[aria-selected="true"]'); if (t) t.focus();
+}
+let shareTouched = false;
+let headOpen = null;
+function head(active) {
+  const bar = $('headActions'); if (!bar) return;
+  let b1 = $('btnMoMonth'), b2 = $('btnMoHide');
+  const share = $('btnShare');
+  if (!active) {
+    if (b1) b1.remove();
+    if (b2) b2.remove();
+    if (shareTouched) { share.hidden = false; shareTouched = false; }
+    return;
+  }
+  const open = M.phase === 'ready' && M.money.status().state === 'open';
+  if (!b1) { b1 = h('button', { type: 'button', class: 'btn primary', id: 'btnMoMonth', onclick: () => openMonthForm() }, 'Update month'); bar.insertBefore(b1, $('btnSettings')); }
+  if (!b2) { b2 = h('button', { type: 'button', class: 'btn', id: 'btnMoHide', onclick: hideMoney }, 'Hide Money'); bar.append(b2); }
+  b1.hidden = !open; share.hidden = !open; shareTouched = true;
+}
+function settings(el) {
+  if (!el) return;
+  el.replaceChildren();
+  const bk = $('stBackMoney'); if (bk) { bk.textContent = available() ? 'Your Money figures are included, encrypted. To read them after a restore you need your passphrase.' : ''; bk.hidden = !available(); }
+  if (!isHidden() || !H.state.db || H.state.snapshot) { el.hidden = true; return; }
+  el.hidden = false;
+  el.append(h('h3', null, 'Money'), h('p', { class: 'sec-note' }, 'The Money tab is hidden on this device.'),
+    h('div', { class: 'sheet-actions' }, h('button', { type: 'button', class: 'btn', onclick: () => { setHidden(false); el.hidden = true; el.replaceChildren(); H.refreshTabs(); } }, 'Show the Money tab')));
+}
+function init(host) {
+  H = host;
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && sh.open) { ev.preventDefault(); closeSheet(); } });
+  let rt; window.addEventListener('resize', () => {
+    clearTimeout(rt); rt = setTimeout(() => { const b = $('moChart'); if (H.state.money && b && Math.abs(b.clientWidth - M.drawn) > 2) drawCharts(); }, 150);
+  });
+  try { const mq = window.matchMedia('(prefers-color-scheme: dark)'); const f = () => { if (H.state.money && $('moChart')) drawCharts(); }; if (mq.addEventListener) mq.addEventListener('change', f); } catch (e) {}
+}
+
+window.AltitudeMoneyUI = { init, available, head, render, openShare, settings };
+})();

@@ -7,6 +7,7 @@ Altitude is a personal career and life lifeline chart. It started as a claude.ai
 - `index.html`: the page, with its CSS, SVG icon sprite and HTML. There is no build step, and no inline script (the Content Security Policy blocks it).
 - `app.js`: the page's script: chart, editors, photos, Settings, backup and restore.
 - `store.js`: the data layer, following `docs/store-contract.md`.
+- `money.js`, `money.css`: the Money tab's screens. `money-calc.js`: every calculation (pure functions). `money-charts.js`, `money-charts.css`: its charts. `money-store.js`: encrypts the records. See `docs/money-contract.md` and `docs/money-ui.md`.
 - `sw.js`, `manifest.webmanifest`, `icons/`: what makes it installable on a home screen.
 - `tests/`: Playwright checks in `tests/e2e`, unit tests for the store in `tests/store`.
 
@@ -14,6 +15,7 @@ Altitude is a personal career and life lifeline chart. It started as a claude.ai
 
 - This repo is public. Never commit personal data, tokens or keys. Moments and photos live only in the private repo `Vibe-coder-Milo/altitude-data`.
 - The GitHub token stays on each device. It never goes into a sync, an export or a backup, and it is only ever sent to `api.github.com`.
+- Money figures are stored, synced and backed up only encrypted, and are readable only in memory. The passphrase is never stored, logged or sent. Shared pictures hold index numbers and percentages, never amounts. Use made-up figures in code, tests, docs and commit messages.
 - Never break existing data or backups. Any change to the shape of the data needs a migration that handles old docs.
 - Check every field that arrives from sync or a backup file: its kind, its length and the allowed values.
 - Every value put into HTML or SVG goes through `esc()`, ids and numbers included. Never use inline `on…=` handlers or `javascript:` links.

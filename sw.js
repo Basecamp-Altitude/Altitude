@@ -1,10 +1,16 @@
-const CACHE = 'altitude-v2';
+const CACHE = 'altitude-v3';
 
 const PRECACHE = [
   './',
   './index.html',
   './store.js',
   './app.js',
+  './money-store.js',
+  './money-calc.js',
+  './money-charts.js',
+  './money-charts.css',
+  './money.css',
+  './money.js',
   './manifest.webmanifest',
   './icons/icon.svg',
   './icons/favicon.svg',

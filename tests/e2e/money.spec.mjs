@@ -1,0 +1,699 @@
+// The Money tab. All figures here are made up. The real money-store.js, money-calc.js and money-charts.js run in the page
+// and the passphrase key uses 1000 rounds through a test-only hook.
+import { test as base, expect } from '@playwright/test';
+import fs from 'node:fs';
+import { test, openApp } from './fixtures.mjs';
+import { fakeGitHub, routeGitHub, FAKE_TOKEN } from './github-route.mjs';
+import { prepareMoneyPage } from './money-modules.mjs';
+
+const PASS = 'correct horse battery';
+const SHOTS = process.env.MONEY_SHOTS || '';
+
+const pad = n => String(n).padStart(2, '0');
+const monthAgo = k => { const d = new Date(new Date().getFullYear(), new Date().getMonth() - k, 1); return d.getFullYear() + '-' + pad(d.getMonth() + 1); };
+const dayIn = (k, day = 5) => monthAgo(k) + '-' + pad(day);
+const moneyTab = page => page.getByRole('tab', { name: 'Money', exact: true });
+const sheet = page => page.locator('#moSheet');
+
+async function openMoney(page, hash = '') {
+  await openApp(page, hash);
+  await moneyTab(page).click();
+}
+async function setPassphrase(page, pass = PASS) {
+  await page.getByLabel('Passphrase', { exact: true }).fill(pass);
+  await page.getByLabel('Type it again').fill(pass);
+  await page.getByRole('button', { name: 'Set passphrase' }).click();
+  await expect(page.getByText('Add your first month to see your net worth.')).toBeVisible();
+}
+async function unlock(page, pass = PASS) {
+  await page.getByLabel('Passphrase', { exact: true }).fill(pass);
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+}
+
+/* Made-up records written through the opened store (the page keeps it as window.__money in tests). */
+const SEED = {
+  accounts: { a1: { name: 'Everyday', group: 'cash', grows: false, order: 0, closedFrom: '' }, a2: { name: 'Brokerage', group: 'investments', grows: true, order: 10, closedFrom: '' },
+    a3: { name: 'CPF ordinary', group: 'cpf', grows: true, order: 20, closedFrom: '' }, a4: { name: 'Property reserve', group: 'reserved', grows: false, order: 30, closedFrom: '' } },
+  balances: i => ({ a1: 1230000 + i * 50000, a2: 4870000 + i * 100000, a3: 2100000 + i * 150000, a4: 3000000 }),
+};
+async function seedMoney(page) {
+  await page.evaluate(async ({ SEEDA, months, days, now }) => {
+    const m = window.__money;
+    for (const [id, a] of Object.entries(SEEDA)) await m.set('accounts/' + id, a);
+    for (let i = 0; i < months.length; i++) {
+      const b = { a1: 1230000 + i * 50000, a2: 4870000 + i * 100000, a3: 2100000 + i * 150000, a4: 3000000 };
+      await m.set('months/' + months[i], { balances: b, asOf: '', note: i === 3 ? 'Tax refund' : '' });
+    }
+    await m.set('properties/h1', { name: 'New flat', price: 100000000, bookedOn: days.booked, keysOn: '', keysExpected: days.keys, values: [], loan: { ratePct: 3.5, termMonths: 300 }, loanBalances: [], payFrom: 'a1' });
+    await m.set('payments/y1', { propertyId: 'h1', date: days.booked, due: '', label: 'Booking fee', amount: 5000000, source: 'cash', accountId: 'a1', kind: 'price', paid: true });
+    await m.set('payments/y2', { propertyId: 'h1', date: days.booked, due: '', label: 'First stage', amount: 15000000, source: 'cpf', accountId: 'a3', kind: 'price', paid: true });
+    await m.set('payments/y3', { propertyId: 'h1', date: '', due: days.due, label: 'Second stage', amount: 10000000, source: 'loan', accountId: '', kind: 'price', paid: false });
+    await m.set('payments/y4', { propertyId: 'h1', date: days.booked, due: '', label: 'Stamp duty', amount: 4000000, source: 'cash', accountId: 'a1', kind: 'cost', paid: true });
+    await m.set('payments/y5', { propertyId: 'h1', date: '', due: '', label: 'Third stage', amount: 20000000, source: 'cash', accountId: 'a1', kind: 'price', paid: false });
+    await m.set('salary/s1', { from: '2022-01', title: 'Analyst', monthly: 600000, note: '' });
+    await m.set('salary/s2', { from: '2024-07', title: 'Senior analyst', monthly: 800000, note: '' });
+    await m.set('bonuses/b1', { paidOn: '2025-03', amount: 1500000, kind: 'cash', note: '' });
+    await m.set('plan/l1', { label: 'CPF contribution', accountId: 'a3', dir: 'in', amount: 150000, every: 'month', start: now, end: '' });
+    await m.set('plan/l2', { label: 'Monthly investing', accountId: 'a2', dir: 'in', amount: 100000, every: 'month', start: now, end: '' });
+    await m.set('plan/l3', { label: 'Insurance', accountId: 'a1', dir: 'out', amount: 30000, every: 'month', start: now, end: '' });
+    await m.set('settings/main', { rates: { low: 0, mid: 4, high: 8 }, years: 10 });
+  }, { SEEDA: SEED.accounts, months: [5, 4, 3, 2, 1, 0].map(monthAgo), days: { booked: dayIn(4), keys: monthAgo(-14), due: monthAgo(-3) }, now: monthAgo(0) });
+}
+const SEED_AMOUNTS = ['12,300', '61,500', '48,700', '12300', '1230000', '4870000', '2100000', '3000000', '48,700', '21,000', '30,000', '1,000,000', '100000000', '600000', '800000', '5,000,000'];
+
+async function openMoneyWithData(page) {
+  await openMoney(page);
+  await setPassphrase(page);
+  await seedMoney(page);
+  await expect(page.locator('.mo-big')).toBeVisible();
+}
+const noSideways = page => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+
+/* ===== a second kind of "device": the real store.js with a fake GitHub, so reloads keep what was saved ===== */
+const dev = base.extend({
+  gh: async ({}, use) => { await use(fakeGitHub()); },
+  device: async ({ browser, gh }, use) => {
+    const made = [], problems = [];
+    await use(async name => {
+      const context = await browser.newContext({ baseURL: 'http://127.0.0.1:' + (process.env.E2E_PORT || 4173), viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+      await prepareMoneyPage(context);
+      const api = await routeGitHub(context, gh);
+      await context.route(u => !['127.0.0.1', 'localhost', 'api.github.com'].includes(u.hostname), r => r.fulfill({ status: 200, contentType: /css/.test(r.request().url()) ? 'text/css' : 'application/octet-stream', body: '' }));
+      const bodies = [];
+      context.on('request', r => { const b = r.postData(); if (b) bodies.push(b); });
+      const page = await context.newPage();
+      page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) problems.push(m.text()); });
+      page.on('pageerror', e => problems.push(e.message));
+      const d = { context, page, api, bodies }; made.push(d); return d;
+    });
+    expect(problems).toEqual([]);
+    for (const d of made) await d.context.close();
+  },
+});
+
+dev.describe('real store', () => {
+dev.skip(({ isMobile }) => isMobile, 'runs once, in the desktop project');
+
+dev('first use: passphrase, accounts, first month, second month filled in, overview, reload, lock, unlock', async ({ device }) => {
+  const { page } = await device();
+  await openMoney(page);
+  await expect(page.getByRole('heading', { name: 'Keep your finances beside your journey' })).toBeVisible();
+  await expect(page.getByText('Your figures are encrypted on this device before they sync. Choose a passphrase that only you know.')).toBeVisible();
+  await setPassphrase(page);
+  // accounts
+  await page.getByRole('button', { name: 'Add accounts' }).click();
+  await expect(page.getByRole('heading', { name: 'Accounts' })).toBeVisible();
+  for (const [name, group] of [['Everyday', 'cash'], ['Brokerage', 'investments']]) {
+    await sheet(page).getByRole('button', { name: 'Add an account' }).click();
+    await sheet(page).getByLabel('Name').fill(name);
+    await sheet(page).getByLabel('Group').selectOption(group);
+    await sheet(page).getByRole('button', { name: 'Save' }).click();
+    await expect(sheet(page).getByText(name, { exact: true })).toBeVisible();
+  }
+  await sheet(page).getByRole('button', { name: 'Done' }).click();
+  await expect(sheet(page)).toBeHidden();
+  // first month: two months back, so the next one can be filled in from it
+  const first = monthAgo(2), second = monthAgo(1);
+  await page.getByRole('button', { name: 'Update month' }).first().click();
+  await sheet(page).getByLabel('Month, month').selectOption(String(+first.slice(5)));
+  await sheet(page).getByLabel('Month, year').fill(first.slice(0, 4));
+  await sheet(page).getByLabel('Everyday').fill('12,300');
+  await sheet(page).getByLabel('Brokerage').fill('$48 700');
+  await sheet(page).getByLabel('Brokerage').blur();
+  await expect(sheet(page).getByText('Total $61,000')).toBeVisible();
+  await sheet(page).getByRole('button', { name: 'Save' }).click();
+  await expect(sheet(page)).toBeHidden();
+  await expect(page.locator('.mo-big')).toHaveText('$61,000');
+  // second month: balances are filled in from the first
+  await page.getByRole('button', { name: 'Update month' }).first().click();
+  await sheet(page).getByLabel('Month, month').selectOption(String(+second.slice(5)));
+  await sheet(page).getByLabel('Month, year').fill(second.slice(0, 4));
+  await expect(sheet(page).getByLabel('Everyday')).toHaveValue('12,300.00');
+  await expect(sheet(page).getByLabel('Brokerage')).toHaveValue('48,700.00');
+  await expect(sheet(page).getByText('Last month\u2019s balances are filled in. Change what has moved.')).toBeVisible();
+  await sheet(page).getByLabel('Brokerage').fill('49,700');
+  await expect(sheet(page).getByText('Total $62,000, up $1,000')).toBeVisible();
+  await sheet(page).getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('.mo-big')).toHaveText('$62,000');
+  await expect(page.locator('.mo-sentence')).toContainText('Up $1,000 since');
+  await expect(page.locator('#moChart svg.mc-svg')).toBeVisible();
+  // reload: the app opens on Career, Money opens without asking again
+  await page.reload();
+  await expect(page.locator('#chart')).not.toContainText('Loading your journey');
+  await expect(page.getByRole('tab', { name: 'Career' })).toHaveAttribute('aria-selected', 'true');
+  await moneyTab(page).click();
+  await expect(page.locator('.mo-big')).toHaveText('$62,000');
+  // lock, wrong passphrase, unlock
+  await page.getByRole('button', { name: 'Lock and security' }).click();
+  await sheet(page).getByRole('button', { name: 'Lock Money on this device' }).click();
+  await expect(page.getByRole('heading', { name: 'Money is locked on this device' })).toBeVisible();
+  await expect(page.locator('.mo-big')).toHaveCount(0);
+  await unlock(page, 'not the passphrase');
+  await expect(page.getByText('That passphrase is not correct. Try again.')).toBeVisible();
+  await expect(page.getByLabel('Passphrase', { exact: true })).toHaveValue('');
+  await unlock(page);
+  await expect(page.locator('.mo-big')).toHaveText('$62,000');
+});
+
+dev('a second device: locked until the passphrase is typed, then shows the same figures', async ({ device }) => {
+  const connect = async page => {
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByLabel('GitHub token').fill(FAKE_TOKEN);
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await page.locator('#stClose').click();
+    await expect(page.locator('#syncChip')).toHaveText('Synced', { timeout: 20000 });
+  };
+  const a = (await device()).page;
+  await openMoney(a); await connect(a); await setPassphrase(a); await seedMoney(a);
+  await expect(a.locator('.mo-big')).toBeVisible();
+  const figure = await a.locator('.mo-big').textContent();
+  await expect(a.locator('#syncChip')).toHaveText('Synced', { timeout: 20000 });
+  await a.waitForTimeout(3500);   // the background sync is delayed a little after an edit
+  const b = (await device()).page;
+  await openMoney(b); await connect(b);
+  await expect(b.getByRole('heading', { name: 'Money is locked on this device' })).toBeVisible();
+  await unlock(b);
+  await expect(b.locator('.mo-big')).toHaveText(figure);
+  await expect(b.locator('.mo-note')).toHaveCount(0);
+});
+
+dev('nothing readable reaches storage or the network, and the passphrase never does', async ({ device, gh }) => {
+  const d = await device(), { page } = d;
+  await openMoney(page);
+  await setPassphrase(page);
+  await seedMoney(page);
+  await page.getByRole('tab', { name: 'Career' }).click();
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByLabel('GitHub token').fill(FAKE_TOKEN);
+  await page.getByRole('button', { name: 'Connect' }).click();
+  await expect(page.locator('#stClose')).toBeVisible();
+  await page.locator('#stClose').click();
+  await expect(page.locator('#syncChip')).toHaveText('Synced', { timeout: 20000 });
+  const dump = await page.evaluate(() => JSON.stringify(Object.assign({}, localStorage)) + JSON.stringify(Object.assign({}, sessionStorage)) + location.href + document.title);
+  const sent = d.bodies.join('\n') + '\n' + gh.log.map(l => (l.body || '') + l.url).join('\n') + '\n' + [...gh.files.keys()].map(k => gh.text(k)).join('\n');
+  for (const text of [dump, sent]) {
+    for (const w of [PASS, 'correct horse', 'Everyday', 'Brokerage', 'New flat', 'Senior analyst', 'Stamp duty', ...SEED_AMOUNTS]) expect(text, w).not.toContain(w);
+  }
+  // the page itself shows them only on the Money tab
+  await moneyTab(page).click();
+  await expect(page.locator('.mo-big')).toBeVisible();
+});
+
+});
+
+/* ===== the page with the in-memory store ===== */
+test.describe('locked states', () => {
+  test('first visit, mismatch, weak passphrase, wrong passphrase, unlock', async ({ page }) => {
+    await openMoney(page);
+    await expect(page.getByRole('heading', { name: 'Keep your finances beside your journey' })).toBeVisible();
+    await expect(page.getByText('Use at least 10 characters. A few unrelated words work well.')).toBeVisible();
+    await expect(page.getByText('If you forget this passphrase, nobody can recover your figures. Keep a copy somewhere safe.')).toBeVisible();
+    const f1 = page.getByLabel('Passphrase', { exact: true });
+    await expect(f1).toHaveAttribute('type', 'password');
+    await expect(f1).toHaveAttribute('autocomplete', 'new-password');
+    await expect(page.getByLabel('Type it again')).toHaveAttribute('autocomplete', 'new-password');
+    await page.getByRole('button', { name: 'Show', exact: true }).first().click();
+    await expect(f1).toHaveAttribute('type', 'text');
+    await page.getByRole('button', { name: 'Hide', exact: true }).first().click();
+    await expect(f1).toHaveAttribute('type', 'password');
+    await f1.fill(PASS); await page.getByLabel('Type it again').fill(PASS + 'x');
+    await page.getByRole('button', { name: 'Set passphrase' }).click();
+    await expect(page.getByText('The two passphrases do not match.')).toBeVisible();
+    await expect(f1).toHaveValue('');
+    await f1.fill('short'); await page.getByLabel('Type it again').fill('short');
+    await page.getByRole('button', { name: 'Set passphrase' }).click();
+    await expect(page.locator('.status').filter({ hasText: 'Use at least 10 characters.' })).toBeVisible();
+    await setPassphrase(page);
+    await page.getByRole('button', { name: 'Lock and security' }).click();
+    await sheet(page).getByRole('button', { name: 'Lock Money on this device' }).click();
+    await expect(page.getByRole('heading', { name: 'Money is locked on this device' })).toBeVisible();
+    await expect(page.getByText('Enter your passphrase. You only need to do this once on each device.')).toBeVisible();
+    await expect(page.getByLabel('Passphrase', { exact: true })).toHaveAttribute('autocomplete', 'current-password');
+    await unlock(page, 'wrong wrong wrong');
+    await expect(page.getByText('That passphrase is not correct. Try again.')).toBeVisible();
+    await unlock(page);
+    await expect(page.getByText('Add your first month to see your net worth.')).toBeVisible();
+  });
+
+  test('unlocking shows "Unlocking…" and a second tap does nothing', async ({ page }) => {
+    await openMoney(page);
+    await setPassphrase(page);
+    await page.evaluate(() => { const m = window.__money, u = m.unlock; window.__unlocks = 0; m.unlock = async p => { window.__unlocks++; await new Promise(r => setTimeout(r, 700)); return u.call(m, p); }; });
+    await page.getByRole('button', { name: 'Lock and security' }).click();
+    await sheet(page).getByRole('button', { name: 'Lock Money on this device' }).click();
+    await page.getByLabel('Passphrase', { exact: true }).fill(PASS);
+    await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+    const busy = page.getByRole('button', { name: 'Unlocking…' });
+    await expect(busy).toBeDisabled();
+    await busy.click({ force: true }).catch(() => {});
+    await expect(page.getByText('Add your first month to see your net worth.')).toBeVisible();
+    expect(await page.evaluate(() => window.__unlocks)).toBe(1);
+  });
+
+  test('Money must sync before it can be set up', async ({ page }) => {
+    await openApp(page);
+    await page.evaluate(async () => { await window.__store.sync.configure({ token: 'a'.repeat(30) }); window.__store.sync.syncNow = async () => ({ state: 'offline' }); });
+    await moneyTab(page).click();
+    await setPassphrase(page).catch(() => {});
+    await expect(page.getByText('Altitude must sync before Money can be set up. Check your connection and try again.')).toBeVisible();
+    await expect(page.getByLabel('Passphrase', { exact: true })).toHaveValue('');
+  });
+
+  test('figures saved under another passphrase, and records that cannot be read', async ({ page }) => {
+    await openMoney(page);
+    await setPassphrase(page);
+    await page.evaluate(async () => {
+      await window.__store.doc('money/r' + 'a'.repeat(32)).set({ v: 1, k: 'zzzzzzzzzzzzzzzz', c: 'AAAA' });
+      await window.__store.doc('money/r' + 'b'.repeat(32)).set({ v: 2, k: 'zzzzzzzzzzzzzzzz', c: 'AAAA' });
+    });
+    await expect(page.getByText('Some figures were saved with a different passphrase. Enter it to bring them together.')).toBeVisible();
+    await expect(page.getByText('1 saved record could not be read and was left out. Your other figures are not affected.')).toBeVisible();
+  });
+
+  test('change passphrase, then erase in two steps', async ({ page }) => {
+    await openMoney(page);
+    await setPassphrase(page);
+    await page.getByRole('button', { name: 'Lock and security' }).click();
+    await sheet(page).getByRole('button', { name: 'Change passphrase' }).click();
+    await sheet(page).getByLabel('Current passphrase').fill('totally wrong one');
+    await sheet(page).getByLabel('New passphrase', { exact: true }).fill('another long phrase');
+    await sheet(page).getByLabel('Type the new passphrase again').fill('another long phrase');
+    await sheet(page).getByRole('button', { name: 'Change passphrase' }).click();
+    await expect(sheet(page).getByText('That passphrase is not correct. Try again.')).toBeVisible();
+    await sheet(page).getByLabel('Current passphrase').fill(PASS);
+    await sheet(page).getByLabel('New passphrase', { exact: true }).fill('another long phrase');
+    await sheet(page).getByLabel('Type the new passphrase again').fill('another long phrase');
+    await sheet(page).getByRole('button', { name: 'Change passphrase' }).click();
+    await expect(sheet(page).getByRole('heading', { name: 'Passphrase changed' })).toBeVisible();
+    await sheet(page).getByRole('button', { name: 'Done' }).click();
+    // erase
+    await page.getByRole('button', { name: 'Lock and security' }).click();
+    await sheet(page).getByRole('button', { name: 'Erase all money data' }).click();
+    await expect(sheet(page).getByText('Erase all money data. This removes your figures from every device and cannot be undone.')).toBeVisible();
+    await expect(sheet(page)).toContainText('your accounts and monthly balances');
+    await expect(sheet(page)).toContainText('Your career and life moments and photos are not touched.');
+    await sheet(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(sheet(page)).toBeHidden();
+    await expect(page.getByText('Add your first month to see your net worth.')).toBeVisible();
+    await page.getByRole('button', { name: 'Lock and security' }).click().catch(() => {});
+  });
+
+  test('erase from the locked screen goes back to the first visit', async ({ page }) => {
+    await openMoney(page);
+    await setPassphrase(page);
+    await page.getByRole('button', { name: 'Lock and security' }).click();
+    await sheet(page).getByRole('button', { name: 'Lock Money on this device' }).click();
+    await page.getByRole('button', { name: 'Forgot your passphrase?' }).click();
+    await sheet(page).getByRole('button', { name: 'Continue' }).click();
+    await expect(sheet(page).getByRole('heading', { name: 'Erase everything?' })).toBeVisible();
+    await sheet(page).getByRole('button', { name: 'Erase all money data' }).click();
+    await expect(page.getByRole('heading', { name: 'Keep your finances beside your journey' })).toBeVisible();
+  });
+});
+
+test.describe('the tab in the page', () => {
+  test('the app never opens on Money, whatever was stored or typed in the address', async ({ page }) => {
+    await page.addInitScript(() => { try { localStorage.setItem('journeyView', 'money'); } catch (e) {} });
+    await openApp(page, '#money');
+    await expect(page.getByRole('tab', { name: 'Career' })).toHaveAttribute('aria-selected', 'true');
+    await moneyTab(page).click();
+    await expect(moneyTab(page)).toHaveAttribute('aria-selected', 'true');
+    await page.getByRole('tab', { name: 'Life' }).click();
+    await moneyTab(page).click();
+    expect(await page.evaluate(() => localStorage.getItem('journeyView'))).toBe('life');
+  });
+
+  test('Hide Money removes the tab; nothing mentions it but Settings; it can be shown again', async ({ page }) => {
+    await openMoney(page);
+    await expect(page.locator('#detail')).toBeHidden();
+    await expect(page.locator('#chart')).toBeHidden();
+    await page.getByRole('button', { name: 'Hide Money' }).click();
+    await expect(moneyTab(page)).toHaveCount(0);
+    for (let i = 0; i < 2; i++) {
+      expect(await page.evaluate(() => document.body.innerText)).not.toMatch(/money/i);
+      await page.reload();
+      await expect(page.locator('#chart')).not.toContainText('Loading your journey');
+    }
+    await expect(page.locator('#detail')).toBeVisible();
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('button', { name: 'Show the Money tab' }).click();
+    await page.locator('#stClose').click();
+    await expect(moneyTab(page)).toBeVisible();
+    await moneyTab(page).click();
+    await expect(page.getByRole('heading', { name: 'Keep your finances beside your journey' })).toBeVisible();
+  });
+
+  test('Settings only mentions Money while the tab is hidden', async ({ page }) => {
+    await openApp(page);
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await expect(page.getByRole('button', { name: 'Show the Money tab' })).toHaveCount(0);
+  });
+
+  test('read-only copies have no Money tab', async ({ browser }) => {
+    const ctx = await browser.newContext({ baseURL: 'http://127.0.0.1:' + (process.env.E2E_PORT || 4173) });
+    const page = await ctx.newPage();
+    await prepareMoneyPage(page);
+    await page.route('**/index.html', async route => {
+      const res = await route.fetch();
+      const html = (await res.text()).replace('<script src="store.js">', () => '<script type="application/json" id="snapshot">{"meta":{},"events":[],"photos":[]}</script><script src="store.js">');
+      await route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html });
+    });
+    await page.route(u => !['127.0.0.1', 'localhost'].includes(u.hostname), r => r.fulfill({ status: 200, body: '' }));
+    await page.goto('/index.html');
+    await expect(page.locator('#tabs .tab')).toHaveCount(3);
+    await ctx.close();
+  });
+
+  test('Career, Life and Both are unchanged by Money: same picture and same text', async ({ page }) => {
+    await openApp(page);
+    const snap = async () => {
+      const out = {};
+      for (const v of ['Career', 'Life', 'Both']) {
+        await page.getByRole('tab', { name: v }).click();
+        await page.locator('#btnShare').click();
+        out[v] = { svg: await page.locator('#chart').innerHTML(), text: await page.locator('#shText').inputValue() };
+        await page.locator('#shClose').click();
+      }
+      return out;
+    };
+    const before = await snap();
+    await openMoneyWithData(page);
+    await page.getByRole('tab', { name: 'Career' }).click();
+    const after = await snap();
+    expect(after).toEqual(before);
+  });
+
+  test('arrow keys do not move the career selection while Money is open', async ({ page }) => {
+    await openApp(page);
+    const sel = () => page.locator('.mk.sel').getAttribute('data-id');
+    const was = await sel();
+    await moneyTab(page).click();
+    await page.locator('body').click({ position: { x: 2, y: 2 } });
+    await page.keyboard.press('ArrowLeft');
+    await page.getByRole('tab', { name: 'Career' }).click();
+    expect(await sel()).toBe(was);
+  });
+});
+
+test.describe('forms', () => {
+  test('amount fields: what is accepted, how it is shown, and what is refused', async ({ page }) => {
+    await openMoneyWithData(page);
+    await page.getByRole('button', { name: 'Update month' }).first().click();
+    const f = sheet(page).getByLabel('Everyday'), err = sheet(page).locator('#' + await sheet(page).getByLabel('Everyday').getAttribute('id') + '-e');
+    const table = [
+      ['1,234.50', '1,234.50', ''], ['$1 234', '1,234.00', ''], ['1234', '1,234.00', ''], ['0', '0.00', ''], ['0.1', '0.10', ''], ['1234.5', '1,234.50', ''], ['\u22125', '\u22125.00', ''],
+      ['-1,000', '\u22121,000.00', ''],
+      ['12,34', null, 'Check the commas'], ['1,2345', null, 'Check the commas'], ['1.234', null, 'at most two decimal places'], ['abc', null, 'Use digits only'], ['1e3', null, 'Use digits only'],
+      ['', null, 'Enter an amount, or 0.'], ['1.2.3', null, 'Use digits only'], ['99999999999999', null, 'too large'], ['$', null, 'Use digits only'], ['.5', null, 'Use digits only']
+    ];
+    for (const [typed, shown, msg] of table) {
+      await f.fill(typed); await f.blur();
+      if (shown !== null) { await expect(f, typed).toHaveValue(shown); await expect(err, typed).toHaveText(''); }
+      else await expect(err, typed).toContainText(msg);
+    }
+    // a negative amount is refused where it makes no sense
+    const inv = sheet(page).getByLabel('Brokerage');
+    await inv.fill('-5'); await inv.blur();
+    await expect(sheet(page).getByText('This amount cannot be negative.')).toBeVisible();
+    // converted without floating point errors: 0.29 is 29 cents, 1.15 is 115 cents
+    await f.fill('0.29'); await sheet(page).getByLabel('Brokerage').fill('1.15'); await sheet(page).getByRole('button', { name: 'Save' }).click();
+    await expect(sheet(page)).toBeHidden();
+    const cents = await page.evaluate(() => { const m = window.__money.list('months'); const cur = m.sort((a, b) => a.id < b.id ? 1 : -1)[0]; return [cur.balances.a1, cur.balances.a2]; });
+    expect(cents).toEqual([29, 115]);
+  });
+
+  test('the "as of" day stays inside its month and not in the future; an existing month opens for editing', async ({ page }) => {
+    await openMoneyWithData(page);
+    await page.getByRole('button', { name: 'Update month' }).first().click();
+    const cur = monthAgo(0), today = new Date().toISOString().slice(0, 10);
+    const day = sheet(page).getByLabel('Balances as of');
+    await expect(sheet(page).getByText('Payments made after this date are counted next month.')).toBeVisible();
+    await expect(sheet(page).getByText('is already recorded. You are editing it.')).toBeVisible();
+    await expect(sheet(page).getByLabel('Everyday')).toHaveValue('14,800.00');   // the stored value, not an empty form
+    await expect(day).toHaveAttribute('min', cur + '-01');
+    // an earlier month defaults to its last day
+    const prev = monthAgo(2);
+    await sheet(page).getByLabel('Month, month').selectOption(String(+prev.slice(5)));
+    await sheet(page).getByLabel('Month, year').fill(prev.slice(0, 4));
+    const last = new Date(+prev.slice(0, 4), +prev.slice(5), 0).getDate();
+    await expect(day).toHaveValue(prev + '-' + pad(last));
+    await day.fill(cur + '-01'); await sheet(page).getByRole('button', { name: 'Save' }).click();
+    await expect(sheet(page).getByText('Choose a day in')).toBeVisible();
+    // a day that has not happened yet
+    await sheet(page).getByLabel('Month, month').selectOption(String(+cur.slice(5)));
+    await sheet(page).getByLabel('Month, year').fill(cur.slice(0, 4));
+    const t = new Date(); t.setDate(t.getDate() + 1);
+    if (t.getMonth() === new Date().getMonth()) {
+      await day.fill(t.toISOString().slice(0, 10)); await sheet(page).getByRole('button', { name: 'Save' }).click();
+      await expect(sheet(page).getByText('Balances cannot be taken on a day that has not happened yet.')).toBeVisible();
+    }
+    await expect(day).toHaveAttribute('max', today);
+    // the future month is refused
+    await sheet(page).getByLabel('Month, year').fill(String(new Date().getFullYear() + 1));
+    await sheet(page).getByRole('button', { name: 'Save' }).click();
+    await expect(sheet(page).getByText('Choose the current month or an earlier one.')).toBeVisible();
+  });
+
+  test('a closed account leaves the form after its month; closing with a balance asks first', async ({ page }) => {
+    await openMoneyWithData(page);
+    await page.getByRole('button', { name: 'Accounts', exact: true }).click();
+    await sheet(page).getByRole('button', { name: 'Edit Brokerage' }).click();
+    await expect(sheet(page).getByText('Close account. Its history is kept, and you can reopen it at any time.')).toBeVisible();
+    await sheet(page).getByRole('button', { name: 'Close account' }).click();
+    await expect(sheet(page).getByText(/still holds \$\d/)).toBeVisible();
+    await expect(sheet(page).getByText(/Closing it records 0 from/)).toBeVisible();
+    await sheet(page).getByRole('button', { name: 'Record 0 and close' }).click();
+    await expect(sheet(page).getByText(/Closed from/)).toBeVisible();
+    await sheet(page).getByRole('button', { name: 'Done' }).click();
+    await page.getByRole('button', { name: 'Update month' }).first().click();
+    await expect(sheet(page).getByLabel('Brokerage')).toHaveCount(0);
+    await expect(sheet(page).getByLabel('Everyday')).toBeVisible();
+    await sheet(page).getByRole('button', { name: 'Cancel' }).click();
+    // reopen
+    await page.getByRole('button', { name: 'Accounts', exact: true }).click();
+    await sheet(page).getByRole('button', { name: 'Edit Brokerage' }).click();
+    await sheet(page).getByRole('button', { name: 'Reopen account' }).click();
+    await expect(sheet(page).getByText('Brokerage')).toBeVisible();
+  });
+
+  test('values typed in a form survive new data arriving', async ({ page }) => {
+    await openMoneyWithData(page);
+    await page.getByRole('button', { name: 'Update month' }).first().click();
+    await sheet(page).getByLabel('Everyday').fill('777.25');
+    await sheet(page).getByLabel('Note (optional)').fill('half typed');
+    await page.evaluate(() => window.__money.set('accounts/a9', { name: 'Holiday pot', group: 'cash', grows: false, order: 40, closedFrom: '' }));
+    await expect(sheet(page).getByLabel('Holiday pot')).toBeVisible();
+    await expect(sheet(page).getByLabel('Everyday')).toHaveValue('777.25');
+    await expect(sheet(page).getByLabel('Note (optional)')).toHaveValue('half typed');
+  });
+
+  test('deleting a month uses the undo bar, which brings it back; the bar shows no amount', async ({ page }) => {
+    await openMoneyWithData(page);
+    await page.getByRole('button', { name: 'Edit ' + new Date(monthAgo(5) + '-01').toLocaleString('en', { month: 'short' }) + ' ' + monthAgo(5).slice(0, 4) }).click();
+    await sheet(page).getByRole('button', { name: 'Delete' }).click();
+    await expect(page.locator('#undoMsg')).toHaveText('Month deleted.');
+    expect(await page.evaluate(() => window.__money.list('months').length)).toBe(5);
+    await page.locator('#undoBtn').click();
+    await expect(page.locator('#undoMsg')).toHaveText('Restored.');
+    expect(await page.evaluate(() => window.__money.list('months').length)).toBe(6);
+  });
+
+  test('payments: expected payments can be added one after another', async ({ page }) => {
+    await openMoneyWithData(page);
+    await page.getByRole('tab', { name: 'Property' }).click();
+    await page.getByRole('button', { name: 'Add a payment' }).click();
+    await sheet(page).getByLabel('Name').fill('Stage A');
+    await sheet(page).getByLabel('Amount').fill('50,000');
+    await sheet(page).getByLabel('Paid from').selectOption('loan');
+    await sheet(page).getByLabel('Expected in, month').selectOption('12');
+    await sheet(page).getByLabel('Expected in, year').fill(String(new Date().getFullYear() + 3));
+    await sheet(page).getByRole('button', { name: 'Save and add another' }).click();
+    await expect(sheet(page).getByText('Saved. Add the next payment.')).toBeVisible();
+    await expect(sheet(page).getByLabel('Paid from')).toHaveValue('loan');
+    await expect(sheet(page).getByLabel('Name')).toHaveValue('');
+    await sheet(page).getByLabel('Name').fill('Stage B');
+    await sheet(page).getByLabel('Amount').fill('50,000');
+    await sheet(page).getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByText('Stage A')).toBeVisible();
+    await expect(page.getByText('Stage B')).toBeVisible();
+  });
+});
+
+test.describe('the four views', () => {
+  test('overview: figures, chart, table, markers open the moment in Career', async ({ page }) => {
+    await openMoneyWithData(page);
+    await expect(page.locator('.mo-kicker')).toContainText('Net worth');
+    await expect(page.locator('.mo-sentence')).toContainText('since');
+    await expect(page.getByText('An estimate based on your plan and growth rates. Actual results will differ.')).toBeVisible();
+    await page.getByRole('button', { name: '1 year' }).click();
+    await expect(page.getByRole('button', { name: '1 year' })).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: 'Show as table' }).click();
+    await expect(page.locator('.mc-table').first()).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Accounts' })).toBeVisible();
+    await expect(page.getByText('Set aside for property').first()).toBeVisible();
+    // the career moment "Promoted to Senior Analyst" is a marker; a tap opens it in Career
+    await page.getByRole('button', { name: 'All', exact: true }).click();
+    const mk = page.locator('.mc-mk-career').first();
+    await mk.click();
+    await expect(page.getByRole('tab', { name: 'Career' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#detail')).toBeVisible();
+  });
+
+  test('property: percentage, steps with their state, costs apart', async ({ page }) => {
+    await openMoneyWithData(page);
+    await page.getByRole('tab', { name: 'Property' }).click();
+    await expect(page.locator('.mo-big')).toContainText('% paid');
+    await expect(page.locator('.mc-prop')).toBeVisible();
+    await expect(page.getByText('Date to be confirmed').first()).toBeVisible();
+    await expect(page.getByRole('img', { name: 'Paid' }).first()).toBeVisible();
+    await expect(page.getByRole('img', { name: 'Next' })).toBeVisible();
+    await expect(page.getByText('Already spent. Not counted in net worth.')).toBeVisible();
+    await page.getByRole('button', { name: 'Market estimates' }).click();
+    await sheet(page).getByRole('button', { name: 'Add a row' }).click();
+    await sheet(page).getByLabel('Estimated value').fill('1,100,000');
+    await sheet(page).getByRole('button', { name: 'Save' }).click();
+    await expect(sheet(page)).toBeHidden();
+  });
+
+  test('salary: headline, chart, records and bonuses', async ({ page }) => {
+    await openMoneyWithData(page);
+    await page.getByRole('tab', { name: 'Salary' }).click();
+    await expect(page.locator('.mo-kicker')).toContainText('Earned in');
+    await expect(page.locator('#moChart svg.mc-svg')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Pay records' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Bonuses' })).toBeVisible();
+    await page.getByRole('button', { name: 'Add a bonus' }).first().click();
+    await sheet(page).getByLabel('Amount').fill('2,000');
+    await sheet(page).getByLabel('Paid in, month').selectOption('6');
+    await sheet(page).getByLabel('Paid in, year').fill('2025');
+    await sheet(page).getByRole('button', { name: 'Save' }).click();
+    await expect(sheet(page)).toBeHidden();
+  });
+
+  test('plan: lists, rates, warnings in plain words', async ({ page }) => {
+    await openMoneyWithData(page);
+    await page.getByRole('tab', { name: 'Plan' }).click();
+    await expect(page.getByRole('heading', { name: 'Money in' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Money out' })).toBeVisible();
+    await expect(page.getByText('CPF contribution')).toBeVisible();
+    await expect(page.getByText('Low, Middle, High (yearly growth, before any new money)').first()).toBeVisible();
+    await expect(page.getByText(/The forecast is incomplete/)).toBeVisible();
+    await expect(page.getByText(/has no expected month/)).toBeVisible();
+    await page.getByRole('button', { name: 'Edit', exact: true }).last().click();
+    await sheet(page).getByLabel('Low').fill('1.5');
+    await sheet(page).getByLabel('High').fill('abc');
+    await sheet(page).getByRole('button', { name: 'Save' }).click();
+    await expect(sheet(page).getByText('Use a number such as 4 or 4.5.')).toBeVisible();
+    await sheet(page).getByLabel('High').fill('9');
+    await sheet(page).getByRole('button', { name: 'Save' }).click();
+    await expect(sheet(page)).toBeHidden();
+    await expect(page.getByText('1.5%')).toBeVisible();
+  });
+
+  test('plan: running short is said plainly', async ({ page }) => {
+    await openMoneyWithData(page);
+    await page.evaluate(() => window.__money.set('plan/l9', { label: 'Big bill', accountId: 'a1', dir: 'out', amount: 900000, every: 'month', start: new Date().toISOString().slice(0, 7), end: '' }));
+    await page.getByRole('tab', { name: 'Plan' }).click();
+    // a cash account does not grow, so all three estimates agree and the warning is said once
+    await expect(page.getByText(/Everyday would run short in .* by about \$[\d,]+, whichever growth rate applies\./)).toHaveCount(1);
+  });
+});
+
+test.describe('sharing', () => {
+  test('the picture and the file name hold no amount', async ({ page }) => {
+    await openMoneyWithData(page);
+    await page.evaluate(() => { window.__pics = []; const mc = window.AltitudeMoneyCharts, real = mc.shared; mc.shared = o => { const r = real(o); window.__pics.push(r.svg + JSON.stringify(o)); return r; }; });
+    await page.getByRole('button', { name: 'Share' }).click();
+    await expect(sheet(page).getByRole('heading', { name: 'Share without amounts' })).toBeVisible();
+    await expect(sheet(page).getByText('The picture shows the trend and percentages only. Dollar amounts are never included.')).toBeVisible();
+    await expect(sheet(page).getByText('Someone who knows one of your figures could work out the others.')).toBeVisible();
+    await expect(sheet(page).getByRole('button', { name: /copy/i })).toHaveCount(0);
+    for (const kind of ['Net worth trend', 'Pay growth']) {
+      await sheet(page).getByText(kind, { exact: true }).click();
+      const [dl] = await Promise.all([page.waitForEvent('download'), sheet(page).getByRole('button', { name: 'Save picture' }).click()]);
+      expect(dl.suggestedFilename()).toMatch(kind === 'Pay growth' ? /^altitude-pay-\d{4}-\d{2}-\d{2}\.png$/ : /^altitude-trend-\d{4}-\d{2}-\d{2}\.png$/);
+      expect(dl.suggestedFilename()).not.toContain('$');
+      // the picture really shows the drawing: count the different colours inside the card
+      const png = fs.readFileSync(await dl.path()).toString('base64');
+      const colours = await page.evaluate(async b64 => {
+        const img = new Image(); await new Promise((r, j) => { img.onload = r; img.onerror = j; img.src = 'data:image/png;base64,' + b64; });
+        const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+        const d = g.getImageData(90, 230, img.width - 180, img.height - 320).data, seen = new Set();
+        for (let i = 0; i < d.length; i += 4) seen.add((d[i] >> 4) + ',' + (d[i + 1] >> 4) + ',' + (d[i + 2] >> 4));
+        return seen.size;
+      }, png);
+      expect(colours, kind).toBeGreaterThan(12);
+      await expect(sheet(page).getByText('Picture ready.')).toBeVisible();
+    }
+    const pics = (await page.evaluate(() => window.__pics)).join('\n');
+    expect(pics.length).toBeGreaterThan(500);
+    expect(pics).not.toContain('$');
+    expect(pics).toContain('Index: first');
+    for (const a of SEED_AMOUNTS) expect(pics, a).not.toContain(a);
+    expect(await page.locator('#shText').inputValue()).not.toMatch(/\$/);
+  });
+});
+
+test.describe('layout and keyboard', () => {
+  for (const width of [320, 390, 820, 1280]) {
+    test(`no sideways scrolling at ${width} px, four tabs fit`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await openMoneyWithData(page);
+      for (const v of ['Overview', 'Property', 'Salary', 'Plan']) {
+        await page.getByRole('tab', { name: v, exact: true }).click();
+        expect(await noSideways(page), v).toBe(true);
+      }
+      const box = await page.locator('#tabs').boundingBox();
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      await page.getByRole('button', { name: 'Update month' }).first().click();
+      expect(await noSideways(page), 'month form').toBe(true);
+      const s = await page.locator('#moSheet .sheet').boundingBox();
+      expect(s.x + s.width).toBeLessThanOrEqual(width);
+    });
+  }
+
+  test('focus stays in a sheet, Escape closes it and gives focus back', async ({ page }) => {
+    await openMoneyWithData(page);
+    const opener = page.getByRole('button', { name: 'Update month' }).first();
+    await opener.focus(); await opener.click();
+    await expect(sheet(page)).toBeVisible();
+    await expect(page.locator('.wrap')).toHaveJSProperty('inert', true);
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.press('Tab');
+      expect(await page.evaluate(() => !!(document.activeElement && document.activeElement.closest('.wrap'))), 'Tab ' + i).toBe(false);
+    }
+    await page.keyboard.press('Escape');
+    await expect(sheet(page)).toBeHidden();
+    await expect(page.locator('.wrap')).toHaveJSProperty('inert', false);
+    await expect(opener).toBeFocused();
+  });
+});
+
+test.describe('screenshots', () => {
+  test.skip(!SHOTS, 'set MONEY_SHOTS to a folder to write the screenshots');
+  const shot = (page, name) => page.screenshot({ path: SHOTS + '/' + name, fullPage: true });
+  test('setup, overview, month form, property, plan', async ({ page, browserName }, info) => {
+    const phone = info.project.name === 'phone';
+    if (!phone) await page.setViewportSize({ width: 820, height: 1100 });
+    await page.emulateMedia({ colorScheme: 'light' });
+    await openMoney(page);
+    if (phone) await shot(page, 'mo-setup-390-light.png');
+    await setPassphrase(page);
+    await seedMoney(page);
+    await expect(page.locator('#moChart svg')).toBeVisible();
+    if (!phone) { await shot(page, 'mo-overview-820-light.png'); }
+    if (phone) {
+      await page.emulateMedia({ colorScheme: 'dark' }); await page.waitForTimeout(300);
+      await shot(page, 'mo-overview-390-dark.png');
+      await page.emulateMedia({ colorScheme: 'light' }); await page.waitForTimeout(300);
+      await page.getByRole('button', { name: 'Update month' }).first().click();
+      await shot(page, 'mo-month-form-390-light.png');
+      await page.keyboard.press('Escape');
+      await page.getByRole('tab', { name: 'Plan' }).click();
+      await shot(page, 'mo-plan-390-light.png');
+    } else {
+      await page.getByRole('tab', { name: 'Property' }).click();
+      await shot(page, 'mo-property-820-light.png');
+    }
+  });
+});

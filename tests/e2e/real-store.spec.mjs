@@ -3,6 +3,7 @@ import { test as base, expect } from '@playwright/test';
 import fs from 'node:fs';
 import { fakeGitHub, routeGitHub, FAKE_TOKEN } from './github-route.mjs';
 import { makeJpeg } from './fixtures.mjs';
+import { prepareMoneyPage } from './money-modules.mjs';
 
 const REPO_URL = 'https://api.github.com/repos/Vibe-coder-Milo/altitude-data';
 
@@ -14,6 +15,7 @@ const test = base.extend({
     const problems = [];
     async function newDevice(name = 'device') {
       const context = await browser.newContext({ baseURL: 'http://127.0.0.1:' + (process.env.E2E_PORT || 4173), viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', acceptDownloads: true });
+      await prepareMoneyPage(context);
       const api = await routeGitHub(context, gh);
       await context.route(u => !['127.0.0.1', 'localhost', 'api.github.com'].includes(u.hostname), route =>
         route.fulfill({ status: 200, contentType: /css/.test(route.request().url()) ? 'text/css' : 'application/octet-stream', body: '' }));

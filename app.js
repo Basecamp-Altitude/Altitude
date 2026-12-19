@@ -34,10 +34,15 @@ function startView(){ let v = viewFromHash(); if (!v) { try { v = localStorage.g
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const WORDS = {'5':'Career best','4':'Big high','3':'A real high','2':'Good','1':'Slightly up','0':'Neutral','-1':'Slightly down','-2':'A low','-3':'Hard','-4':'Very hard','-5':'Toughest'};
 
-const state = {view:'career', filter:null, snapshot:false, sync:null, events:[], photos:[], meta:{}, selId:null, canEdit:false, db:null, assets:null, loaded:false, error:null, xmap:{}};
+const state = {view:'career', money:false, filter:null, snapshot:false, sync:null, events:[], photos:[], meta:{}, selId:null, canEdit:false, db:null, assets:null, loaded:false, error:null, xmap:{}};
 const $ = id => document.getElementById(id);
+/* The Money tab (money.js). It is a separate area, not a fourth journey view: state.view keeps the last Career, Life or Both view. */
+const MONEY_TAB = {label:'Money', icon:'coins'};
+const moneyOn = () => !!(window.AltitudeMoneyUI && window.AltitudeMoneyUI.available());
+const tabKeys = () => Object.keys(VIEWS).concat(moneyOn() ? ['money'] : []);
+const curTab = () => state.money ? 'money' : state.view;
 /* While a dialog is open, the page behind it (.wrap) is inert, so keyboard focus stays in the dialog. */
-const OVERLAYS = ['editor','metaEditor','shareSheet','photoEditor','settings','lb'];
+const OVERLAYS = ['editor','metaEditor','shareSheet','photoEditor','settings','moSheet','lb'];
 function syncInert(){ const open = OVERLAYS.some(id => !$(id).hidden); document.querySelector('.wrap').inert = open; $('undoBar').inert = open; undoClock(); }
 const reduce = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -133,11 +138,13 @@ function photoImg(p, alt){
 /* ---------- views ---------- */
 function renderTabs(){
   const box = $('tabs'); box.replaceChildren();
-  Object.keys(VIEWS).forEach(k => box.append(h('button', {class:'tab', type:'button', role:'tab', id:'tab-' + k, 'aria-selected':String(k === state.view), tabindex:k === state.view ? '0' : '-1', onclick:() => setView(k)}, icon(VIEWS[k].icon, 18), VIEWS[k].label)));
+  box.classList.toggle('mo-four', moneyOn());
+  tabKeys().forEach(k => { const V = k === 'money' ? MONEY_TAB : VIEWS[k], sel = k === curTab(); box.append(h('button', {class:'tab', type:'button', role:'tab', id:'tab-' + k, 'aria-selected':String(sel), tabindex:sel ? '0' : '-1', onclick:() => setView(k)}, icon(V.icon, 18), V.label)); });
 }
 function setView(k, fromHash){
-  if (!VIEWS[k] || k === state.view) return;
-  state.view = k; state.filter = null; confirmClear = false; examplesMsg = '';
+  if (k === 'money') { if (!moneyOn() || state.money) return; state.money = true; state.filter = null; renderAll(); return; }
+  if (!VIEWS[k] || (k === state.view && !state.money)) return;
+  state.money = false; state.view = k; state.filter = null; confirmClear = false; examplesMsg = '';
   try { localStorage.setItem('journeyView', k); } catch (e) {}
   if (!fromHash) { try { history.replaceState(null, '', '#' + k); } catch (e) { try { location.hash = k; } catch (e2) {} } }
   renderAll(); centerOn(state.selId, 'auto');
@@ -145,15 +152,16 @@ function setView(k, fromHash){
 
 /* ---------- header, banner, legend ---------- */
 function renderHead(){
-  const m = state.meta || {}, V = VIEWS[state.view], evs = sorted();
+  const m = state.meta || {}, V = VIEWS[state.view], evs = sorted(), mo = state.money && moneyOn();
   $('title').textContent = m.title || 'My journey';
-  $('eyebrow').textContent = eyebrowFor(evs);
+  $('eyebrow').textContent = mo ? 'Money' : eyebrowFor(evs);
   $('chartH').textContent = V.chart;
   const sub = $('subtitle'); sub.textContent = m.subtitle || ''; sub.hidden = !m.subtitle;
-  $('btnAdd').hidden = !state.canEdit; $('btnMeta').hidden = !state.canEdit;
+  $('btnAdd').hidden = mo || !state.canEdit; $('btnMeta').hidden = mo || !state.canEdit;
   $('btnSettings').hidden = !state.db; renderSyncChip();
+  if (window.AltitudeMoneyUI) window.AltitudeMoneyUI.head(mo);
   const box = $('summary'); box.replaceChildren();
-  if (!state.loaded || !evs.length) { box.hidden = true; return; }
+  if (mo || !state.loaded || !evs.length) { box.hidden = true; return; }
   box.hidden = false;
   const chip = (cls, ic, txt) => h('span', {class:'chip' + (cls ? ' ' + cls : '')}, ic ? icon(ic, 16) : null, txt);
   const count = t => evs.filter(e => e.type === t).length;
@@ -502,7 +510,7 @@ function renderPhotos(){
   box.append(grid);
 }
 let dataRev = 0;   // goes up whenever the page redraws from new data: a picture started before it is thrown away
-function renderAll(){ dataRev++; pendingSave = null; ensureSel(); renderTabs(); renderHead(); renderLegend(); renderBanner(); renderChart(); renderDetail(); renderList(); renderPhotos(); if (!$('shareSheet').hidden) renderShare(); }
+function renderAll(){ dataRev++; pendingSave = null; if (state.money && !moneyOn()) state.money = false; document.body.classList.toggle('mo-on', !!state.money); ensureSel(); renderTabs(); renderHead(); renderLegend(); renderBanner(); renderChart(); renderDetail(); renderList(); renderPhotos(); if (!$('shareSheet').hidden) renderShare(); if (window.AltitudeMoneyUI) window.AltitudeMoneyUI.render(state.money); }
 
 /* ---------- lightbox ---------- */
 const lb = {items:[], i:0, from:null, seq:0};
@@ -966,6 +974,7 @@ function openSettings(){
   setStatus('stSyncMsg', ''); setStatus('stBackMsg', '');
   $('stToken').value = ''; resetRestore();
   state.sync = state.db.sync.status();
+  if (window.AltitudeMoneyUI) window.AltitudeMoneyUI.settings($('stMoney'));
   $('settings').hidden = false; syncInert(); renderSettings(); $('stClose').focus();
   clearInterval(stt.timer); stt.timer = setInterval(renderSettings, 15000);
 }
@@ -1145,7 +1154,7 @@ function undoRender(){
   btn.hidden = !(c && c.mode === 'offer'); $('undoX').hidden = !c;
   if (had && (!c || (onBtn && btn.hidden))) {   // the button that had focus is gone: put focus somewhere visible
     undo.focus = false;
-    const t = $('tab-' + state.view);
+    const t = $('tab-' + curTab());
     if (t && !document.querySelector('.wrap').inert) t.focus({preventScroll:true});
   }
 }
@@ -1168,7 +1177,7 @@ async function undoDo(){
   c.busy = true; undoClock();
   let failed = false;
   for (const it of c.items.slice()) {
-    try { await state.db.doc(it.path).set(it.doc); c.items.splice(c.items.indexOf(it), 1); } catch (e) { failed = true; }
+    try { if (it.restore) await it.restore(); else await state.db.doc(it.path).set(it.doc); c.items.splice(c.items.indexOf(it), 1); } catch (e) { failed = true; }
   }
   c.busy = false;
   if (failed) {
@@ -1203,7 +1212,7 @@ function bind(){
   chart.addEventListener('keydown', ev => { if (ev.key !== 'Enter' && ev.key !== ' ') return; const g = ev.target.closest && ev.target.closest('.mk'); if (g) { ev.preventDefault(); select(g.getAttribute('data-id'), {reveal:true}); } });
   $('btnAdd').addEventListener('click', () => openEditor(null));
   $('btnMeta').addEventListener('click', openMeta);
-  $('btnShare').addEventListener('click', openShare);
+  $('btnShare').addEventListener('click', () => state.money && window.AltitudeMoneyUI ? window.AltitudeMoneyUI.openShare() : openShare());
   $('shClose').addEventListener('click', closeShare);
   $('shImage').addEventListener('click', saveImage);
   $('shCopy').addEventListener('click', copyText);
@@ -1255,6 +1264,7 @@ function bind(){
   document.addEventListener('keydown', ev => {
     if (!$('lb').hidden) { if (ev.key === 'Escape') closeLightbox(); else if (ev.key === 'ArrowLeft') stepLb(-1); else if (ev.key === 'ArrowRight') stepLb(1); return; }
     if ((ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') && !ev.defaultPrevented && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+      if (state.money) return;
       const t = ev.target;
       if (['editor','metaEditor','photoEditor','shareSheet','settings'].some(id => !$(id).hidden)) return;
       if (t === document.body || (t.closest && (t.closest('.mk') || t.closest('#detail')))) {
@@ -1267,7 +1277,7 @@ function bind(){
   });
   $('tabs').addEventListener('keydown', ev => {
     if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
-    const ks = Object.keys(VIEWS), i = ks.indexOf(state.view), k = ks[(i + (ev.key === 'ArrowRight' ? 1 : ks.length - 1)) % ks.length];
+    const ks = tabKeys(), i = ks.indexOf(curTab()), k = ks[(i + (ev.key === 'ArrowRight' ? 1 : ks.length - 1)) % ks.length];
     ev.preventDefault(); setView(k); $('tab-' + k).focus();
   });
   window.addEventListener('hashchange', () => { const v = viewFromHash(); if (v) setView(v, true); });
@@ -1280,7 +1290,16 @@ function readSnapshot(){
   try { const o = JSON.parse(el.textContent); return o && typeof o === 'object' && !Array.isArray(o) ? o : null; } catch (e) { return null; }
 }
 const objs = a => (Array.isArray(a) ? a : []).filter(x => x && typeof x === 'object' && typeof x.id === 'string' && x.id);
+/* What money.js may use of the page. Nothing here holds a figure. */
+function openMomentFromMoney(id){
+  const e = state.events.find(x => x.id === id); if (!e) return;
+  state.money = false; state.view = e.track; state.filter = null; state.pendingSel = id;
+  try { localStorage.setItem('journeyView', e.track); } catch (err) {}
+  try { history.replaceState(null, '', '#' + e.track); } catch (err) {}
+  renderAll(); select(id, {reveal:true});
+}
 async function init(){
+  if (window.AltitudeMoneyUI) window.AltitudeMoneyUI.init({state, h, icon, $, syncInert, saveFile, ymd, fmtDate, MONTHS, moments:() => state.events, openMoment:openMomentFromMoney, undoOffer, refreshTabs:() => { renderTabs(); renderAll(); }, leave:() => { state.money = false; renderAll(); } });
   state.view = startView(); buildMonths(); bind(); renderAll();
   const snap = readSnapshot();
   if (snap !== undefined) {   // a read-only copy: never opens the store
