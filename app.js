@@ -36,6 +36,9 @@ const WORDS = {'5':'Career best','4':'Big high','3':'A real high','2':'Good','1'
 
 const state = {view:'career', filter:null, snapshot:false, sync:null, events:[], photos:[], meta:{}, selId:null, canEdit:false, db:null, assets:null, loaded:false, error:null, xmap:{}};
 const $ = id => document.getElementById(id);
+/* While a dialog is open, the page behind it (.wrap) is inert, so keyboard focus stays in the dialog. */
+const OVERLAYS = ['editor','metaEditor','shareSheet','photoEditor','settings','lb'];
+function syncInert(){ document.querySelector('.wrap').inert = OVERLAYS.some(id => !$(id).hidden); }
 const reduce = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 function h(tag, attrs, ...kids){
@@ -130,7 +133,7 @@ function renderTabs(){
 }
 function setView(k, fromHash){
   if (!VIEWS[k] || k === state.view) return;
-  state.view = k; state.filter = null; confirmClear = false;
+  state.view = k; state.filter = null; confirmClear = false; examplesMsg = '';
   try { localStorage.setItem('journeyView', k); } catch (e) {}
   if (!fromHash) { try { history.replaceState(null, '', '#' + k); } catch (e) { try { location.hash = k; } catch (e2) {} } }
   renderAll(); centerOn(state.selId, 'auto');
@@ -166,19 +169,22 @@ function renderHead(){
     if (lo.score < 0) box.append(chip('dn', 'trenddown', 'Low point ' + fmtDate(lo.date)));
   }
 }
-let confirmClear = false;
+let confirmClear = false, examplesMsg = '';
 function renderBanner(){
   const b = $('banner'), has = state.events.some(e => e.sample && inView(e));
   b.hidden = !has; if (!has) return;
   b.replaceChildren(
     h('span', null, state.canEdit ? 'These are example moments. Add your own with “Add a moment”.' : 'These are example moments.'),
-    state.canEdit ? h('button', {class:'btn small', type:'button', onclick:clearExamples}, confirmClear ? 'Tap again to remove all examples' : 'Remove examples') : null
+    state.canEdit ? h('button', {class:'btn small', type:'button', onclick:clearExamples}, confirmClear ? 'Tap again to remove all examples' : 'Remove examples') : null,
+    examplesMsg ? h('span', {class:'status', role:'status'}, examplesMsg) : null
   );
 }
 async function clearExamples(){
   if (!confirmClear) { confirmClear = true; renderBanner(); setTimeout(() => { confirmClear = false; renderBanner(); }, 4000); return; }
-  confirmClear = false;
-  for (const e of state.events.filter(e => e.sample && inView(e))) { try { await state.db.doc('events/' + e.id).delete(); } catch (err) {} }
+  confirmClear = false; examplesMsg = '';
+  let failed = 0;
+  for (const e of state.events.filter(e => e.sample && inView(e))) { try { await state.db.doc('events/' + e.id).delete(); } catch (err) { failed++; } }
+  if (failed) examplesMsg = failed === 1 ? '1 example could not be removed. Try again.' : failed + ' examples could not be removed. Try again.';
   renderBanner();
 }
 function setFilter(k){ state.filter = (k && state.filter !== k) ? k : null; renderLegend(); renderChart(); renderList(); }
@@ -425,7 +431,7 @@ function renderAll(){ pendingSave = null; ensureSel(); renderTabs(); renderHead(
 
 /* ---------- lightbox ---------- */
 const lb = {items:[], i:0, from:null, seq:0};
-function openLightbox(items, i){ lb.items = items; lb.i = i; lb.from = document.activeElement; $('lb').hidden = false; showLb(); $('lbClose').focus(); }
+function openLightbox(items, i){ lb.items = items; lb.i = i; lb.from = document.activeElement; $('lb').hidden = false; syncInert(); showLb(); $('lbClose').focus(); }
 function showLb(){
   const it = lb.items[lb.i];
   const img = $('lbImg'), my = ++lb.seq, now = cachedSrc(it.p);
@@ -441,7 +447,7 @@ function showLb(){
   const many = lb.items.length > 1; $('lbPrev').hidden = !many; $('lbNext').hidden = !many;
   $('lbEdit').hidden = !(state.canEdit && it.id);
 }
-function closeLightbox(){ lb.seq++; $('lb').hidden = true; $('lbImg').removeAttribute('src'); if (lb.from && lb.from.focus) lb.from.focus(); }
+function closeLightbox(){ lb.seq++; $('lb').hidden = true; syncInert(); $('lbImg').removeAttribute('src'); if (lb.from && lb.from.focus) lb.from.focus(); }
 function stepLb(d){ lb.i = (lb.i + d + lb.items.length) % lb.items.length; showLb(); }
 
 /* ---------- editing ---------- */
@@ -501,12 +507,12 @@ function openEditor(id){
   $('edDelete').hidden = !e; $('edDelete').textContent = 'Delete';
   $('edSave').disabled = false; setStatus('edStatus', '');
   updateScoreOut(); updateFuture();
-  $('editor').hidden = false;
+  $('editor').hidden = false; syncInert();
   $('edName').focus();
 }
 async function dropAssets(ids){ for (const id of ids) { forgetPhotoUrl(id); try { await state.assets.delete(id); } catch (e) {} } }
 function closeEditor(){
-  $('editor').hidden = true;
+  $('editor').hidden = true; syncInert();
   if (ed.from && ed.from.focus && document.contains(ed.from)) ed.from.focus();
 }
 async function saveEvent(ev){
@@ -567,16 +573,17 @@ function openPhotoEditor(id){
   }
   $('pCaption').value = p.caption; $('pWhen').value = p.when; $('pSize').value = p.size;
   $('pDelete').textContent = 'Delete photo'; $('pSave').disabled = false; setStatus('pStatus', '');
-  $('photoEditor').hidden = false; refreshOrderButtons(); $('pCaption').focus();
+  $('photoEditor').hidden = false; syncInert(); refreshOrderButtons(); $('pCaption').focus();
 }
 function refreshOrderButtons(){
   if ($('photoEditor').hidden) return;
-  const list = sortedPhotos(), i = list.findIndex(x => x.id === pe.id);
+  const p = state.photos.find(x => x.id === pe.id);
+  const list = p ? sortedPhotos().filter(x => x.track === p.track) : [], i = list.findIndex(x => x.id === pe.id);
   if (i < 0) { closePhotoEditor(); return; }
   $('pEarlier').disabled = i === 0; $('pLater').disabled = i === list.length - 1;
 }
 function closePhotoEditor(){
-  pe.seq++; $('photoEditor').hidden = true; $('pPreview').removeAttribute('src');
+  pe.seq++; $('photoEditor').hidden = true; syncInert(); $('pPreview').removeAttribute('src');
   if (pe.from && pe.from.focus && document.contains(pe.from)) pe.from.focus();
   pe.id = null;
 }
@@ -589,7 +596,8 @@ async function savePhoto(ev){
 }
 async function movePhoto(dir){
   if (pe.busy || !pe.id) return;
-  const arr = sortedPhotos(), i = arr.findIndex(x => x.id === pe.id), j = i + dir;
+  const cur = state.photos.find(x => x.id === pe.id);
+  const arr = cur ? sortedPhotos().filter(x => x.track === cur.track) : [], i = arr.findIndex(x => x.id === pe.id), j = i + dir;
   if (i < 0 || j < 0 || j >= arr.length) return;
   [arr[i], arr[j]] = [arr[j], arr[i]];
   pe.busy = true; setStatus('pStatus', 'Moving…', true);
@@ -628,9 +636,9 @@ function openShare(){
   $('shText').value = timelineText();
   $('shImage').hidden = !sorted().length; $('shBackup').hidden = !state.canEdit || !state.db;
   $('shCopy').hidden = !sorted().length; setStatus('shStatus', '');
-  $('shareSheet').hidden = false; $('shClose').focus();
+  $('shareSheet').hidden = false; syncInert(); $('shClose').focus();
 }
-function closeShare(){ pendingSave = null; $('shareSheet').hidden = true; if (sh.from && sh.from.focus && document.contains(sh.from)) sh.from.focus(); }
+function closeShare(){ pendingSave = null; $('shareSheet').hidden = true; syncInert(); if (sh.from && sh.from.focus && document.contains(sh.from)) sh.from.focus(); }
 async function copyText(){
   const ta = $('shText'); ta.value = timelineText();
   try { await navigator.clipboard.writeText(ta.value); setStatus('shStatus', 'Copied. Paste it into an email or a note.', true); return; } catch (e) {}
@@ -729,10 +737,10 @@ function openMeta(){
   mt.busy = false; mt.from = document.activeElement;
   $('mTitle').value = m.title || ''; $('mSub').value = m.subtitle || '';
   setStatus('mStatus', '');
-  $('metaEditor').hidden = false; $('mTitle').focus();
+  $('metaEditor').hidden = false; syncInert(); $('mTitle').focus();
 }
 function closeMeta(){
-  $('metaEditor').hidden = true; if (mt.from && mt.from.focus) mt.from.focus();
+  $('metaEditor').hidden = true; syncInert(); if (mt.from && mt.from.focus) mt.from.focus();
 }
 async function saveMeta(ev){
   ev.preventDefault(); if (mt.busy) return;
@@ -821,13 +829,13 @@ function openSettings(){
   setStatus('stSyncMsg', ''); setStatus('stBackMsg', '');
   $('stToken').value = ''; resetRestore();
   state.sync = state.db.sync.status();
-  $('settings').hidden = false; renderSettings(); $('stClose').focus();
+  $('settings').hidden = false; syncInert(); renderSettings(); $('stClose').focus();
   clearInterval(stt.timer); stt.timer = setInterval(renderSettings, 15000);
 }
 function closeSettings(){
   clearInterval(stt.timer); stt.timer = null; clearTimeout(stt.forgetT); clearTimeout(stt.replaceT);
   $('stToken').value = ''; resetRestore();
-  $('settings').hidden = true;
+  $('settings').hidden = true; syncInert();
   if (stt.from && stt.from.focus && document.contains(stt.from)) stt.from.focus();
 }
 async function connectToken(ev){

@@ -102,3 +102,31 @@ test.describe('remove examples', () => {
     await expect(page.locator('#banner')).toBeVisible();
   });
 });
+
+test.describe('remove examples that fail', () => {
+  test('a failed delete is reported, and trying again removes the rest', async ({ page }) => {
+    await openApp(page);
+    await expect(page.locator('.mk')).toHaveCount(12);
+    // The next delete through the fake store rejects once.
+    await page.evaluate(() => {
+      const s = window.__store, orig = s.doc.bind(s);
+      window.__failDeletes = 1;
+      s.doc = path => {
+        const ref = orig(path);
+        return Object.assign({}, ref, { delete: async () => { if (window.__failDeletes > 0) { window.__failDeletes--; throw new Error('refused'); } return ref.delete(); } });
+      };
+    });
+    const btn = page.locator('#banner').getByRole('button');
+    await btn.click();
+    await btn.click();
+    await expect(page.locator('#banner .status')).toHaveText('1 example could not be removed. Try again.');
+    await expect(page.locator('.mk')).toHaveCount(1);
+    await expect(page.locator('#banner')).toBeVisible();
+
+    // Second attempt: the remaining example is removed and the banner goes away with the message.
+    await btn.click();
+    await btn.click();
+    await expect(page.locator('#banner')).toBeHidden();
+    await expect(page.locator('.mk')).toHaveCount(0);
+  });
+});
