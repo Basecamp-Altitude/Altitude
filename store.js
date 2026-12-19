@@ -136,6 +136,8 @@
       ['story', 'reflection', 'lesson', 'people'].forEach(function (k) { if (own(o, k)) o[k] = str(o[k], 10000); });
       if (own(o, 'score')) { var s = Math.round(Number(o.score)); if (!isFinite(s)) s = 0; o.score = Math.max(-5, Math.min(5, s)); }
       if (own(o, 'sample')) o.sample = o.sample === true;
+      if (own(o, 'private')) o.private = !!o.private;     // hidden when sharing; any odd value counts as hidden
+      fixTime(o, 'privateAt');
       fixTime(o, 'createdAt'); fixTime(o, 'updatedAt');
     },
     photos: function (o) {
@@ -186,16 +188,36 @@
     if (!a || !b) return false;
     return a.u === b.u && !!a.x === !!b.x && (a.r || 0) === (b.r || 0) && (a.x || stable(a.d) === stable(b.d));
   }
+  /* "Hide when sharing" (private, privateAt) is merged on its own: the latest flip of the switch wins, whichever
+   * edit of the rest wins. So a device that had not seen the flip cannot un-hide a moment by editing it. A tie
+   * counts as hidden. Returns d itself when nothing changes. */
+  function withPrivacy(d, other) {
+    var at = d.privateAt || 0, oat = other.privateAt || 0;
+    if (oat < at || (oat === at && (!other.private || d.private))) return d;
+    var out = Object.assign({}, d);
+    ['private', 'privateAt'].forEach(function (k) { if (own(other, k)) out[k] = other[k]; else delete out[k]; });
+    return out;
+  }
+  function rest(d) { var c = Object.assign({}, d); delete c.private; delete c.privateAt; return c; }
+  // Of two live entries, the one whose fields win. Ties resolve the same way on every device.
+  function laterOf(a, b) {
+    if (a.u !== b.u) return a.u > b.u ? a : b;
+    var x = stable(rest(a.d)), y = stable(rest(b.d));
+    if (x === y) { x = stable(a.d); y = stable(b.d); }
+    return x >= y ? a : b;
+  }
   // Per document: the later write wins; a delete beats every edit that had not seen it.
   function mergeEntry(a, b) {
     if (!a) return b; if (!b) return a;
     if (a.x && b.x) return a.u >= b.u ? a : b;
     if (a.x || b.x) { var t = a.x ? a : b, d = a.x ? b : a; return (d.r || 0) >= t.u ? d : t; }
-    var w = a.u !== b.u ? (a.u > b.u ? a : b) : (stable(a.d) >= stable(b.d) ? a : b);
+    var w = laterOf(a, b), d2 = withPrivacy(w.d, w === a ? b.d : a.d);
     var r = Math.max(a.r || 0, b.r || 0);
-    return (w.r || 0) === r ? w : { u: w.u, d: w.d, r: r };
+    if (d2 === w.d && (w.r || 0) === r) return w;
+    return r ? { u: w.u, d: d2, r: r } : { u: w.u, d: d2 };
   }
-  function content(d) { var c = Object.assign({}, d); delete c.updatedAt; return stable(c); }
+  // What the person wrote: without the store's time and the hide switch, which is merged on its own.
+  function content(d) { var c = rest(d); delete c.updatedAt; return stable(c); }
 
   /* ---------- remote file ---------- */
   function parseRemote(text) {
@@ -702,9 +724,10 @@
           copied = true;
           // First sync of a device that already had data: keep both versions, never drop either side.
           m = mergeEntry(l, r);
-          var loser = m.u === l.u && stable(m.d) === stable(l.d) ? r : l;
+          var loser = laterOf(l, r) === l ? r : l;
           var id = p.slice(p.indexOf('/') + 1), cid = id.slice(0, 68) + '-copy' + randomId(4), cp = collOf(p) + '/' + cid;
-          var u = tick(null), d = clone(loser.d); d.copyOf = id; d.updatedAt = u;
+          var u = tick(null), d = clone(withPrivacy(loser.d, m.d)); d.copyOf = id;   // a hidden moment's copy is hidden too
+          d.updatedAt = u;
           next[cp] = { u: u, d: d }; S.dirty[cp] = u; changed[collOf(p)] = 1;
         } else m = mergeEntry(l, r);
         next[p] = m;
@@ -912,9 +935,13 @@
           var prev = S.entries[p], d = incoming[p];
           if (mode === 'merge' && prev && !prev.x) {
             var theirs = finiteNum(d.updatedAt) ? d.updatedAt : 0, mine = finiteNum(prev.d.updatedAt) ? prev.d.updatedAt : 0;
-            if (theirs <= mine || content(d) === content(prev.d)) return;   // the copy on this device is as new or newer
+            if (theirs <= mine || content(d) === content(prev.d)) {   // the copy on this device is as new or newer
+              var pv = withPrivacy(prev.d, d);
+              if (pv === prev.d) return;
+              d = pv;                                                 // only the backup's later hide switch is taken
+            }
           }
-          var u = tick(prev), dd = clone(d); dd.updatedAt = u;
+          var u = tick(prev), dd = clone(prev && !prev.x ? withPrivacy(d, prev.d) : d); dd.updatedAt = u;   // an older backup does not un-hide
           var e = { u: u, d: dd };
           if (prev && prev.x) e.r = prev.u; else if (prev && prev.r) e.r = prev.r;
           S.entries[p] = e; S.dirty[p] = u; changed[collOf(p)] = 1; imported++;

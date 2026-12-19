@@ -37,6 +37,12 @@ How writes behave:
 - `data()` returns a fresh copy each time, never shared internal state.
 - The store may add its own bookkeeping fields (for example `updatedAt`) but never removes the caller's fields.
 
+### Hide when sharing
+
+Two optional fields on an event: `private` (true: leave it out of everything shared) and `privateAt` (ms, when the switch was last changed). Write both, and only when the switch actually changes.
+
+They are merged apart from the rest of the document: the latest change of the switch wins, whichever edit wins otherwise. A device that had not seen the change cannot un-hide a moment by editing it, and restoring an older backup over a moment that still exists does not un-hide it either. A tie counts as hidden.
+
 ## Photos (assets)
 
 ```js
