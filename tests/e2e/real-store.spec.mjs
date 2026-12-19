@@ -13,7 +13,7 @@ const test = base.extend({
     const made = [];
     const problems = [];
     async function newDevice(name = 'device') {
-      const context = await browser.newContext({ baseURL: 'http://127.0.0.1:4173', viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', acceptDownloads: true });
+      const context = await browser.newContext({ baseURL: 'http://127.0.0.1:' + (process.env.E2E_PORT || 4173), viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', acceptDownloads: true });
       const api = await routeGitHub(context, gh);
       await context.route(u => !['127.0.0.1', 'localhost', 'api.github.com'].includes(u.hostname), route =>
         route.fulfill({ status: 200, contentType: /css/.test(route.request().url()) ? 'text/css' : 'application/octet-stream', body: '' }));
