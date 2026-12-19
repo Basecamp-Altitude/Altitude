@@ -46,7 +46,7 @@ Then: what it is made of (cash savings, investments, CPF, set aside, home: one r
 Headline: percentage of the price paid, and "$200,000 of $1,000,000". One segmented bar with amounts and shares (two decimals): cash, CPF, set aside, bank loan, still to pay. Then the payments, each marked Paid, Next or Later; unknown dates read "Date to be confirmed". Costs are listed apart: "Already spent. Not counted in net worth." The Costs card ends with loan interest so far, an estimate from the rate in Edit property (that one rate is used for every month), added to the costs total.
 
 ### Salary
-Headline: total pay of the chosen year (the latest at first) and its change from the year before. Two tiles give the same for base pay and bonus. One bar for each year (base, bonus on top) with the change in total pay above it; a tap or the arrow keys choose a year. Changes are given only between two full years. Then monthly base pay, one row for each raise, newest first; a tap opens it. Then the bonuses.
+Headline: total pay of the chosen year (the latest at first) and its change from the year before. Two tiles give the same for base pay and bonus. One bar for each year (base, bonus on top) with the change in total pay above it; a tap or the arrow keys choose a year. Changes are given only between two full years. Under the years, one arrow for each role, from its first month to the next role, with its name over it; a narrow screen uses more rows. Then monthly base pay, one row for each raise, newest first; a tap opens it. Then the bonuses in the same rows, each compared with the one before it of the same kind.
 
 ## Wording
 

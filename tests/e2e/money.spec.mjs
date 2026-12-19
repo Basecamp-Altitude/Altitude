@@ -579,6 +579,12 @@ test.describe('the four views', () => {
     await expect(page.locator('#moChart svg.mc-svg')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Monthly base pay' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Bonuses' })).toBeVisible();
+    await expect(page.locator('#moChart .mc-role text')).toHaveText(['Analyst', 'Senior analyst']);
+    // bonuses look like the pay rows: bar, amount, change from the one before
+    await page.evaluate(() => window.__money.set('bonuses/b2', { paidOn: '2026-03', amount: 1800000, kind: 'cash', note: '' }));
+    const rows = page.locator('.mo-card').filter({ has: page.getByRole('heading', { name: 'Bonuses' }) }).locator('.mo-pay');
+    await expect(rows).toHaveCount(2); await expect(rows.first()).toContainText('+20.0%'); await expect(rows.last()).toContainText('Start'); await expect(rows.locator('.mo-pay-bar')).toHaveCount(2);
+    await page.getByRole('button', { name: 'Edit bonus from Mar 2026: $18,000, up 20%' }).click(); await expect(sheet(page)).toBeVisible(); await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Add bonus' }).first().click();
     await sheet(page).getByLabel('Amount').fill('2,000');
     await sheet(page).getByLabel('Paid in, month').selectOption('6');

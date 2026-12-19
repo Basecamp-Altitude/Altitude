@@ -573,6 +573,13 @@ function interestRow(p, r) {
 }
 
 /* Salary */
+/* A row with its bar: a raise or a bonus. The bar is the share of the largest amount in the list. */
+function payRow(o) {
+  const bar = h('span', { class: 'mo-pay-bar' + (o.now ? ' now' : '') }); bar.style.width = (o.top ? o.amount / o.top * 100 : 0).toFixed(1) + '%';
+  return h('li', null, h('button', { type: 'button', class: 'mo-pay', 'aria-label': o.say + (o.pct ? ', ' + (o.pct > 0 ? 'up ' : 'down ') + Math.abs(o.pct) + '%' : ''), onclick: o.open },
+    h('span', { class: 'mo-pay-t' }, h('b', null, o.name), h('span', { class: 'muted mo-sub-t' }, o.sub)),
+    h('span', { class: 'mo-pay-track' }, bar), h('span', { class: 'mo-num' }, usd(o.amount)), h('span', { class: 'mo-pay-c' }, pctChip(o.pct, 'Start'))));
+}
 function viewSalary() {
   const out = h('div', { class: 'mo-view' }), e = calc().earnings(M.data, M.now), ys = e.years;
   if (!ys.length) {
@@ -585,21 +592,19 @@ function viewSalary() {
   out.append(card(headline('Total pay, ' + y.year, usd(y.total), pctChip(y.changePct, none), y.changePct == null ? null : h('span', { class: 'mo-vs' }, 'compared with ' + (y.year - 1))),
     h('div', { class: 'mo-tiles' }, tile('Base pay', y.base, y.baseChangePct, none), tile(y.bonusShares ? 'Bonus, cash and shares' : 'Bonus', bonus, y.bonusChangePct, y.changePct != null ? 'First bonus' : none)),
     h('div', { class: 'mo-chart', id: 'moChart' }),
-    h('p', { class: 'sec-note' }, 'Select a year to compare it with the year before. The percentage above each bar is the change in total pay.' + (ys.some(x => x.partial) ? ' Part year: not all twelve months are included.' : '')),
+    h('p', { class: 'sec-note' }, 'Select a year to compare it with the year before. The percentage above each bar is the change in total pay.' + (e.steps.some(s => s.title) ? ' The arrows show your role at the time.' : '') + (ys.some(x => x.partial) ? ' Part year: not all twelve months are included.' : '')),
     tableToggle('salary', () => mc().table({ kind: 'salary', earnings: e }))));
   const steps = e.steps.slice().reverse(), top = steps.reduce((a, s) => Math.max(a, s.monthly), 0);
   if (steps.length) out.append(card(secHead('Monthly base pay', h('span', { class: 'sec-note' }, 'Select a row to edit it.')),
-    h('ul', { class: 'mo-pays' }, steps.map((s, i) => {
-      const bar = h('span', { class: 'mo-pay-bar' + (i ? '' : ' now') }); bar.style.width = (top ? s.monthly / top * 100 : 0).toFixed(1) + '%';
-      const rec = M.data.salary.filter(x => x.from === s.from).pop();
-      return h('li', null, h('button', { type: 'button', class: 'mo-pay', 'aria-label': 'Edit pay from ' + monthLabel(s.from) + ': ' + (s.title || 'Pay') + ', ' + usd(s.monthly) + ' a month' + (s.changePct ? ', ' + (s.changePct > 0 ? 'up ' : 'down ') + Math.abs(s.changePct) + '%' : ''), onclick: () => openSalaryForm(rec.id) },
-        h('span', { class: 'mo-pay-t' }, h('b', null, s.title || 'Pay'), h('span', { class: 'muted mo-sub-t' }, 'from ' + monthLabel(s.from))),
-        h('span', { class: 'mo-pay-track' }, bar), h('span', { class: 'mo-num' }, usd(s.monthly)), h('span', { class: 'mo-pay-c' }, pctChip(s.changePct, 'Start'))));
-    }))));
-  const bon = M.data.bonuses.slice().sort((a, b) => a.paidOn < b.paidOn ? 1 : -1);
+    h('ul', { class: 'mo-pays' }, steps.map((s, i) => payRow({ name: s.title || 'Pay', sub: 'from ' + monthLabel(s.from), amount: s.monthly, top, now: !i, pct: s.changePct,
+      say: 'Edit pay from ' + monthLabel(s.from) + ': ' + (s.title || 'Pay') + ', ' + usd(s.monthly) + ' a month', open: () => openSalaryForm(M.data.salary.filter(x => x.from === s.from).pop().id) })))));
+  /* each bonus against the one before it of the same kind: cash with cash, shares with shares */
+  const bon = M.data.bonuses.slice().sort((a, b) => a.paidOn < b.paidOn ? 1 : -1), most = bon.reduce((a, b) => Math.max(a, b.amount), 0);
+  const gain = (b, i) => { const p = bon.slice(i + 1).find(x => x.kind === b.kind); return p && p.amount > 0 ? Math.round((b.amount - p.amount) / p.amount * 1000) / 10 : null; };
   out.append(card(secHead('Bonuses', btn('Add bonus', () => openBonusForm(), 'small quiet')),
-    bon.length ? h('ul', { class: 'mo-list' }, bon.map(b => h('li', null, h('span', { class: 'mo-li-name' }, monthLabel(b.paidOn) + (b.kind === 'shares' ? ', in shares' : '')), h('span', { class: 'mo-num' }, usd(b.amount)),
-      h('button', { type: 'button', class: 'btn small quiet', 'aria-label': 'Edit bonus from ' + monthLabel(b.paidOn), onclick: () => openBonusForm(b.id) }, 'Edit')))) : h('p', { class: 'muted' }, 'No bonuses added.')));
+    bon.length ? h('p', { class: 'sec-note' }, 'Select a row to edit it. Each bonus is compared with the one before it.') : null,
+    bon.length ? h('ul', { class: 'mo-pays' }, bon.map((b, i) => payRow({ name: monthLabel(b.paidOn), sub: b.kind === 'shares' ? 'in shares' : 'in cash', amount: b.amount, top: most, now: !i, pct: gain(b, i),
+      say: 'Edit bonus from ' + monthLabel(b.paidOn) + (b.kind === 'shares' ? ', in shares' : '') + ': ' + usd(b.amount), open: () => openBonusForm(b.id) }))) : h('p', { class: 'muted' }, 'No bonuses added.')));
   return out;
 }
 
@@ -645,7 +650,7 @@ function drawCharts() {
       } });
       box.onclick = box.onkeydown = null;
     } else if (M.sub === 'salary') {
-      const ys = calc().earnings(M.data, M.now).years, res = mc().salary({ earnings: { years: ys }, width: w, selected: M.year == null && ys.length ? ys[ys.length - 1].year : M.year });
+      const e = calc().earnings(M.data, M.now), ys = e.years, res = mc().salary({ earnings: e, width: w, selected: M.year == null && ys.length ? ys[ys.length - 1].year : M.year });
       box.innerHTML = res.svg;
       const pick = year => { M.year = year; render(true); const g = document.querySelector('#moChart .mc-sel'); if (g) g.focus(); };
       const barOf = ev => ev.target.closest && ev.target.closest('.mc-bar');

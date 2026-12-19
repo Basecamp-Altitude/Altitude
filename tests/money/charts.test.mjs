@@ -209,6 +209,23 @@ test('salary: the chosen year is the pressed one, the change is said and shown',
   assert.ok(svg.includes('>+20.0%<') && svg.includes('>\u22128.3%<') && svg.includes('up 20%') && svg.includes('down 8.3%'));
 });
 
+test('salary: an arrow for each role, on the years of the bars, names inside and apart', () => {
+  const at = [['2018-04', 'Trainee'], ['2019-01', 'Analyst'], ['2020-01', 'Analyst'], ['2021-07', 'Senior Analyst with a long name'], ['2025-01', 'Manager']];
+  const years = [2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025].map((year) => ({ year, base: 100 }));
+  for (const w of [254, 280, 324, 390, 740, 1070]) {
+    const r = C.salary({ earnings: { years, steps: at.map(([from, title], i) => ({ from, title, to: '', monthly: 10 + i })) }, width: w });
+    const rows = [...r.svg.matchAll(/data-l="([-\d.]+)" data-r="([-\d.]+)" data-a="([\d.]+)" data-b="([\d.]+)" data-k="(\d)">([^<]+)</g)].map((m) => [...m.slice(1, 6).map(Number), m[6]]);
+    assert.deepEqual(rows.map((q) => q[5]), ['Trainee', 'Analyst', 'Senior Analyst with a long name', 'Manager'], 'a raise in the same role adds no arrow');
+    for (const [l, e, a, b] of rows) assert.ok(l >= 0 && e <= w && b > a && l < b && e > a, 'inside and over its own arrow ' + w);
+    for (let i = 1; i < 4; i++) assert.ok(rows[i - 1][3] <= rows[i][2], 'one role ends where the next starts ' + w);
+    rows.forEach((p, i) => rows.slice(i + 1).forEach((q) => assert.ok(p[4] !== q[4] || Math.max(p[1], p[3]) <= Math.min(q[0], q[2]), 'apart on one row ' + w)));
+    if (w >= 1000) assert.ok(rows.every((q) => q[4] === 0), 'one line where there is room');
+    assert.ok(!bad.test(r.svg));
+  }
+  assert.ok(!C.salary({ earnings: { years, steps: [{ from: '2018-04', title: '', monthly: 5 }] }, width: 390 }).svg.includes('mc-role'));
+  assert.ok(!C.salary({ earnings: { years, steps: [{ from: '2018-04', title: '<b>x', monthly: 5 }] }, width: 390 }).svg.includes('<b>'));
+});
+
 test('salary: empty and odd', () => {
   for (const x of [undefined, {}, { earnings: {} }, { earnings: { years: [] } }, { earnings: { years: [{ year: 'x' }, null, { year: 2025.5 }] } }]) {
     const r = C.salary(x); assert.equal(r.svg, ''); assert.deepEqual(r.years, []);
