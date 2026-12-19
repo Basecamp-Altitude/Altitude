@@ -2,7 +2,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
 
-const PORT = 4173;
+const PORT = Number(process.env.E2E_PORT) || 4173;   // set E2E_PORT (and E2E_OUT) to test two copies of the repo at once
 
 export default defineConfig({
   testDir: 'tests/e2e',
