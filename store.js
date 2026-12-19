@@ -137,7 +137,7 @@
       if (own(o, 'score')) { var s = Math.round(Number(o.score)); if (!isFinite(s)) s = 0; o.score = Math.max(-5, Math.min(5, s)); }
       if (own(o, 'sample')) o.sample = o.sample === true;
       if (own(o, 'private')) o.private = !!o.private;     // hidden when sharing; any odd value counts as hidden
-      fixTime(o, 'privateAt');
+      fixTime(o, 'privateAt'); if (!o.privateAt) delete o.privateAt;   // 0 means the same as missing: keep one form
       fixTime(o, 'createdAt'); fixTime(o, 'updatedAt');
     },
     photos: function (o) {

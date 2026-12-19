@@ -27,7 +27,7 @@ test('merge: the latest flip wins, whichever edit wins; ties count as hidden', (
 
 test('merge: same result in any order and grouping', () => {
   const pool = [];
-  for (const u of [1, 2]) for (const t of ['a', 'b']) for (const p of [{}, { private: true, privateAt: 1 }, { private: false, privateAt: 2 }, { private: true, privateAt: 2 }, { private: true }, { private: false }, { private: true, privateAt: 0 }]) pool.push({ u, d: { t, ...p } });
+  for (const u of [1, 2]) for (const t of ['a', 'b']) for (const p of [{}, { private: true, privateAt: 1 }, { private: false, privateAt: 2 }, { private: true, privateAt: 2 }, { private: true }, { private: false }, { private: false, privateAt: 1 }]) pool.push({ u, d: { t, ...p } });
   for (const a of pool) for (const b of pool) {
     assert.deepEqual(mergeEntry(a, b), mergeEntry(b, a));
     assert.deepEqual(mergeEntry(a, a), a);
@@ -40,6 +40,7 @@ test('cleaning: odd values count as hidden, bad times are dropped', () => {
   assert.equal(cleanDoc('events', 'e', { private: false }).private, false);
   assert.equal('private' in cleanDoc('events', 'e', {}), false);
   assert.equal('privateAt' in cleanDoc('events', 'e', { privateAt: 'x' }), false);
+  assert.equal('privateAt' in cleanDoc('events', 'e', { privateAt: 0 }), false);
 });
 
 test('a device that missed the flip edits later: its text wins and the moment stays hidden everywhere', async () => {
