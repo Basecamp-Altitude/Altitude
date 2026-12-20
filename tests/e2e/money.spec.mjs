@@ -650,6 +650,7 @@ test.describe('what changed', () => {
   test('overview: the month to compare with is the reader\u2019s choice, for the headline, the accounts and the chart', async ({ page }) => {
     await openMoneyWithData(page);
     const label = k => new Date(monthAgo(k) + '-01T12:00').toLocaleString('en', { month: 'short' }) + ' ' + monthAgo(k).slice(0, 4), said = page.locator('.mo-vs').first();
+    await expect(page.getByRole('button', { name: 'Last month' })).toHaveAttribute('aria-pressed', 'true'); await expect(said).toHaveText('compared with ' + label(1));   // it opens month on month
     await pick(page, 'Last month'); await expect(said).toHaveText('compared with ' + label(1)); await expect(page.locator('.mo-change')).toContainText('Up $3,000');
     const step = page.getByText('Arrows show the change from ' + label(1) + '.'); await expect(step).toBeVisible();
     await pick(page, 'Since start'); await expect(said).toHaveText('compared with ' + label(5)); await expect(step).toBeVisible();   // the accounts stay month on month

@@ -22,7 +22,7 @@ const SUBS = [['overview', 'Overview'], ['property', 'Property'], ['salary', 'Sa
 
 let H = null;
 const M = {
-  money: null, phase: 'idle', sub: 'overview', scroll: 0, cmp: 'year', year: null, data: null, hist: [], status: null, skipped: 0, fail: false,
+  money: null, phase: 'idle', sub: 'overview', scroll: 0, cmp: 'prev', year: null, data: null, hist: [], status: null, skipped: 0, fail: false,
   now: '', busy: false, msg: '', table: {}, detach: null, lastKey: '', hiddenMem: false, unsub: null, readout: null, drawn: 0
 };
 const h = (...a) => H.h(...a);
@@ -501,7 +501,7 @@ function compareControl(last) {
   const earlier = recorded().filter(r => r.month < last.month).reverse(), other = !COMPARE.some(c => c[0] === M.cmp);
   const sel = h('select', { class: 'mo-cmp-sel' + (other ? ' on' : ''), 'aria-label': 'Compare with another month' }, h('option', { value: '' }, window.innerWidth < 560 ? 'Pick' : 'Pick month'), earlier.map(r => h('option', { value: r.month }, monthLabel(r.month))));
   sel.value = other ? M.cmp : '';
-  sel.addEventListener('change', () => { M.cmp = sel.value || 'year'; render(true); const s = document.querySelector('.mo-cmp-sel'); if (s) s.focus(); });
+  sel.addEventListener('change', () => { M.cmp = sel.value || 'prev'; render(true); const s = document.querySelector('.mo-cmp-sel'); if (s) s.focus(); });
   return h('div', { class: 'tabs mo-cmp', role: 'group', 'aria-label': 'Compare with' }, COMPARE.map(([k, l]) =>
     h('button', { type: 'button', class: 'tab', 'data-cmp': k, 'aria-pressed': String(M.cmp === k), onclick: () => { M.cmp = k; render(true); const b = document.querySelector('[data-cmp="' + k + '"]'); if (b) b.focus(); } }, l)), sel);
 }
