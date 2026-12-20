@@ -639,7 +639,7 @@ function viewSalary() {
   out.append(card(headline('Total pay, ' + y.year, usd(y.total), pctChip(y.changePct, none), y.changePct == null ? null : h('span', { class: 'mo-vs' }, 'compared with ' + (y.year - 1))),
     h('div', { class: 'mo-tiles' }, tile('Base pay', y.base, y.baseChangePct, none), tile(y.bonusShares ? 'Bonus, cash and shares' : 'Bonus', bonus, y.bonusChangePct, y.changePct != null ? 'First bonus' : none)),
     h('div', { class: 'mo-chart', id: 'moChart' }),
-    h('p', { class: 'sec-note' }, 'Select a year to compare it with the year before. The percentage above each bar is the change in total pay.' + (e.steps.some(s => s.title) ? ' The arrows show your role at the time.' : '') + (ys.some(x => x.partial) ? ' Part year: not all twelve months are included.' : '')),
+    h('p', { class: 'sec-note mo-cap' }, 'Select a year to compare it with the year before. The percentage above each bar is the change in total pay.' + (e.steps.some(s => s.title) ? ' The arrows show your role at the time.' : '') + (ys.some(x => x.partial) ? ' Part year: not all twelve months are included.' : '')),
     tableToggle('salary', () => mc().table({ kind: 'salary', earnings: e }))));
   const steps = e.steps.slice().reverse(), top = steps.reduce((a, s) => Math.max(a, s.monthly), 0);
   const plan = promotionPlan(), todo = plan.filter(x => x.todo);

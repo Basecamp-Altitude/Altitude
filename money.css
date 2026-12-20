@@ -226,3 +226,6 @@ fieldset.field legend{font-size:13px;font-weight:600;padding:0 0 6px}
 .mo-step.mile{justify-content:space-between;min-height:44px}
 .mo-mile-d{font-size:14px;font-weight:500;white-space:nowrap}
 @media (max-width:560px){.mo-row.mo-hrow{grid-template-columns:minmax(0,1fr) 108px 36px}.mo-mrow{grid-template-columns:minmax(0,1fr) 164px}}
+
+/* the note under a chart: small, and as wide as the card */
+#money .sec-note.mo-cap{max-width:none;font-size:12px;font-style:italic}
