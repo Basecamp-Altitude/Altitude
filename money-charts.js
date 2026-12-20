@@ -237,7 +237,7 @@
       var d = p.r.paid - b.paid; biggest = Math.max(biggest, d);
       var start = b.paid === 0 && b.top === b.cash, f = p.r.pay, what = f.count === 1 && clip(f.label, 24) ? clip(f.label, 24) : start ? 'Downpayment' : 'Home payments';
       if (fin(f.pct) && f.pct > 0 && what.indexOf('%') < 0) what += ' (' + (f.pct >= 1 ? Math.round(f.pct) : f.pct) + '%)';
-      if (d > 0) ev.push({ p: p, d: d, start: start, lines: (start ? ['Home bought'] : []).concat([what, total(d)]) });
+      if (d > 0) ev.push({ p: p, d: d, start: start, lines: (start ? ['New home secured'] : []).concat([what, total(d)]) });
       if (p.r.valued && !b.valued) ev.push({ p: p, d: 0, lines: ['Now at', 'market estimate'] });
     });
     ev = ev.filter(function (e) { return !e.d || e.start || e.d >= biggest / 5; });
@@ -260,7 +260,7 @@
     ev.forEach(function (e) {
       var p = e.p, top = Math.min(p.yt, p.yc), low = Math.max(p.yt, p.yc), room = low - top;
       var inside = room >= 36 && p.yt < p.yc, from = inside ? low - 9 : low + 46, to = inside ? top + 10 : low + 28, w = Math.max.apply(null, e.lines.map(function (t) { return tw(t, 12); }));
-      notes.push({ month: idxMonth(p.i), text: e.d ? (e.start ? 'home bought, ' : '') + e.lines.slice(-2).join(', ') : 'now at market estimate' });
+      notes.push({ month: idxMonth(p.i), text: e.d ? (e.start ? 'new home secured, ' : '') + e.lines.slice(-2).join(', ') : 'now at market estimate' });
       var arrow = { x0: p.x - 6, x1: p.x + 6, y0: to - 2, y1: from + 2 };
       e.w = w; e.top = top; e.low = low; e.inside = inside; e.from = from;
       if (e.d) {

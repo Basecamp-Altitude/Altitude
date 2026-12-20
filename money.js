@@ -592,8 +592,8 @@ function viewProperty() {
   /* the booking and the keys are dates on the same timeline as the payments */
   const line = steps.map(x => ({ at: x.paid && x.date ? x.date : x.due ? x.due + '-99' : '9999', el: stepRow(x, x.paid ? 'done' : x.id === nextPay ? 'next' : 'later') }));
   const keysAt = p.keysOn || (p.keysExpected ? p.keysExpected + '-99' : '');
-  if (keysAt) { const i = line.findIndex(x => x.at > keysAt); line.splice(i < 0 ? line.length : i, 0, { el: dateRow(p.keysOn ? 'Keys received' : 'Keys expected', p.keysOn ? dayLabel(p.keysOn) : monthLong(p.keysExpected)) }); }
-  if (p.bookedOn) line.unshift({ el: dateRow('Booked', dayLabel(p.bookedOn)) });
+  if (keysAt) { const i = line.findIndex(x => x.at > keysAt); line.splice(i < 0 ? line.length : i, 0, { el: dateRow(p.keysOn ? 'Welcome home' : 'Keys expected', p.keysOn ? dayLabel(p.keysOn) : monthLong(p.keysExpected)) }); }
+  if (p.bookedOn) line.unshift({ el: dateRow('New home secured', dayLabel(p.bookedOn)) });
   out.append(card(secHead('Payments'),
     line.length ? h('ol', { class: 'mo-steps' }, line.map(x => x.el)) : null, steps.length ? null : h('p', { class: 'muted' }, 'No payments yet. Add the ones you have made and the ones you expect.')));
   if (r.issues.length) out.append(h('div', { class: 'banner mo-note' }, h('p', null, plural(r.issues.length, 'payment is', 'payments are') + ' marked as paid without a date, so ' + (r.issues.length === 1 ? 'it is' : 'they are') + ' not counted yet. Open it and add the date.')));

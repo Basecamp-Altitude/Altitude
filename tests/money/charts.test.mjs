@@ -58,8 +58,8 @@ test('overview: with a home, two lines that part when it is bought, and a shaded
   assert.equal((r.svg.match(/mc-t-home/g) || []).length, 1);
   assert.ok(r.legend.includes('Including home') && r.legend.includes('Cash, investments and CPF') && !r.legend.includes('Your home'));
   const l = labels(r.svg).map((x) => x.t);
-  assert.ok(l.includes('$300k') && l.includes('$333k') && l.includes('$173k') && l.includes('Home bought') && l.includes('Second stage (5%)') && r.svg.includes('>Downpayment (15%)<') && r.svg.includes('>$120k<'));
-  assert.deepEqual(r.notes.map((x) => [x.month, x.text]).sort(), [[ym(base + 4), 'home bought, Downpayment (15%), $120k'], [ym(base + 8), 'Second stage (5%), $40k']]);
+  assert.ok(l.includes('$300k') && l.includes('$333k') && l.includes('$173k') && l.includes('New home secured') && l.includes('Second stage (5%)') && r.svg.includes('>Downpayment (15%)<') && r.svg.includes('>$120k<'));
+  assert.deepEqual(r.notes.map((x) => [x.month, x.text]).sort(), [[ym(base + 4), 'new home secured, Downpayment (15%), $120k'], [ym(base + 8), 'Second stage (5%), $40k']]);
   assert.equal((r.svg.match(/mc-arrow/g) || []).length, 2);
 });
 
@@ -86,9 +86,9 @@ test('overview: small home payments have no arrow, and a market estimate is said
 
 test('overview: a home payment is named as its owner named it, safely', () => {
   const at = (homeFor) => C.overview({ history: home(8, { 4: { homeFor } }), width: 900 }), say = (f) => at(f).notes[0].text;
-  assert.equal(say({ count: 1, label: 'Booking fee', pct: 5 }), 'home bought, Booking fee (5%), $120k');
-  assert.equal(say({ count: 1, label: 'Downpayment 15%', pct: 15 }), 'home bought, Downpayment 15%, $120k');   // the share is not said twice
-  assert.equal(say({ count: 1, label: '', pct: 0.5 }), 'home bought, Downpayment (0.5%), $120k');
+  assert.equal(say({ count: 1, label: 'Booking fee', pct: 5 }), 'new home secured, Booking fee (5%), $120k');
+  assert.equal(say({ count: 1, label: 'Downpayment 15%', pct: 15 }), 'new home secured, Downpayment 15%, $120k');   // the share is not said twice
+  assert.equal(say({ count: 1, label: '', pct: 0.5 }), 'new home secured, Downpayment (0.5%), $120k');
   for (const f of [null, 5, {}, { count: 1, label: 7, pct: NaN }]) assert.ok(!bad.test(at(f).svg));
   const evil = at({ count: 1, label: '<img src=x>"', pct: 5 }); assert.ok(!/<img/i.test(evil.svg) && evil.svg.includes('&lt;img'));
 });

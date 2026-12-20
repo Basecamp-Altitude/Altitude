@@ -541,7 +541,7 @@ test.describe('the four views', () => {
     expect(await paint('.mo-chg .mo-chip.up svg', 'color')).toBe(await paint('#moChart .mc-d-up path', 'fill'));
     await expect(page.getByText('Set aside for property').first()).toBeVisible();
     // the home is told by an arrow on the chart, not by an entry in the key
-    await expect(page.locator('#moChart .mc-arrow').first()).toBeVisible(); await expect(page.locator('#moChart .mc-note').first()).toContainText('Home bought');
+    await expect(page.locator('#moChart .mc-arrow').first()).toBeVisible(); await expect(page.locator('#moChart .mc-note').first()).toContainText('New home secured');
     await expect(page.locator('.mc-key')).toContainText('Cash, investments, CPF and set aside'); await expect(page.locator('.mc-key')).not.toContainText('Your home');
     await expect(page.locator('#moChart .mc-mk')).toHaveCount(0);
   });
@@ -554,8 +554,11 @@ test.describe('the four views', () => {
     await expect(page.getByText('Date to be confirmed').first()).toBeVisible();
     // the booking opens the timeline, and the keys stand among the payments by date
     const line = page.locator('.mo-card').filter({ has: page.getByRole('heading', { name: 'Payments' }) }).locator('.mo-step');
-    await expect(line.first()).toContainText('Booked'); await expect(line.nth(1).getByText('Paid', { exact: true })).toBeVisible(); await expect(line.nth(1)).toContainText(', Cash');
+    await expect(line.first()).toContainText('New home secured'); await expect(line.nth(1).getByText('Paid', { exact: true })).toBeVisible(); await expect(line.nth(1)).toContainText(', Cash');
     await expect(line.nth(4)).toContainText('Keys expected'); await expect(line.nth(5)).toContainText('Date to be confirmed'); await expect(page.locator('.mo-facts')).toHaveCount(0);
+    // once the keys are in hand the line changes
+    const setKeys = on => page.evaluate(d => { const { id, ...h } = window.__money.list('properties')[0]; return window.__money.set('properties/' + id, { ...h, keysOn: d }); }, on);
+    await setKeys(monthAgo(0) + '-01'); await expect(line.filter({ hasText: 'Welcome home' })).toHaveCount(1); await expect(line.filter({ hasText: 'Keys expected' })).toHaveCount(0); await setKeys('');
     await expect(page.locator('.mo-step .mo-chip.next')).toBeVisible();
     await expect(page.locator('.mc-prop')).toContainText('5.00%');
     await expect(page.getByText('Already spent, loan interest included. Not counted in net worth.')).toBeVisible();
