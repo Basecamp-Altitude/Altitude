@@ -412,34 +412,18 @@ test.describe('the picture', () => {
     });
   });
 
-  test.describe('HiPo bands', () => {
-    const hip = (inHidden, outHidden) => [
-      mk('b1', '2016-03', 'Start', 'win', 2),
-      mk('hi', '2017-02', 'Joined list', 'hipo_in', 4, inHidden ? { private: true } : {}),
-      mk('ho', '2019-05', 'Left list', 'hipo_out', -2, outHidden ? { private: true } : {}),
-      mk('b2', '2021-04', 'Later', 'win', 2),
-    ];
-    for (const [name, a, b, drawn] of [['nothing hidden', false, false, true], ['the join is hidden', true, false, false], ['the leave is hidden', false, true, false], ['both are hidden', true, true, false]]) {
-      test.describe(name, () => {
-        test.use({ seed: { meta: {}, photos: [], events: hip(a, b) } });
-        test(drawn ? 'the band is drawn' : 'no band, and not a band that claims they are still on the list', async ({ page }) => {
-          await spy(page);
-          await openApp(page);
-          await expect(page.locator('#chart .hipo-band')).toHaveCount(1);   // on screen nothing changes
-          const p = await makePicture(page);
-          expect(/hipo-band/.test(p.svg)).toBe(drawn);
-          expect(/hipo-lbl|hipo-edge/.test(p.svg)).toBe(drawn);
-        });
-      });
-    }
-    test.describe('an unrelated hidden moment keeps the band', () => {
-      test.use({ seed: { meta: {}, photos: [], events: [...hip(false, false), secretEv('s1', '2018-01', 'career')] } });
-      test('the band is drawn', async ({ page }) => {
-        await spy(page);
-        await openApp(page);
-        const p = await makePicture(page);
-        expect(p.svg).toMatch(/hipo-band/);
-      });
+  test.describe('HiPo moments', () => {
+    test.use({ seed: { meta: {}, photos: [], events: [mk('b1', '2016-03', 'Start', 'win', 2), mk('hi', '2017-02', 'Joined list', 'hipo_in', 4), mk('ho', '2019-05', 'Left list', 'hipo_out', -2)] } });
+    test('are icons only: no band is drawn, and the highs and lows start their own line of the key', async ({ page }) => {
+      await spy(page);
+      await openApp(page);
+      expect(await page.locator('#chart').innerHTML()).not.toMatch(/hipo-/);
+      expect((await makePicture(page)).svg).not.toMatch(/hipo-/);
+      await expect(page.locator('#legend')).not.toContainText('Purple');
+      await page.locator('#keyBox').evaluate(d => { d.open = true; });
+      const at = s => page.locator('#legend').getByText(s, { exact: true }).boundingBox(), hi = await at('Blue is a high'), last = await at('Setback');
+      expect(hi.y).toBeGreaterThan(last.y + 8);
+      expect(hi.x).toBeLessThan((await page.locator('#legend').boundingBox()).x + 40);
     });
   });
 

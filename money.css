@@ -204,3 +204,25 @@ fieldset.field legend{font-size:13px;font-weight:600;padding:0 0 6px}
 .mo-card form,#moSheet form{display:flex;flex-direction:column;gap:18px}
 .mo-card form .sec-note,#moSheet form .sec-note{margin:0}
 .mo-card form .status:empty{display:none}
+
+/* units held, under an investment account */
+.mo-hwrap{border-bottom:1px solid var(--line);padding-bottom:6px}
+.mo-hwrap:last-child{border-bottom:0}
+#moSheet .mo-hwrap .mo-line{border-bottom:0;padding-bottom:4px}
+.mo-holds{display:flex;flex-direction:column;gap:4px}
+.mo-holds .btn{margin-left:-10px;align-self:flex-start}
+.mo-row.mo-hrow{grid-template-columns:minmax(0,1fr) 124px 40px;gap:0 8px}
+#moSheet .mo-hrow input{padding:8px 11px;min-height:40px}
+.mo-hrow .field:nth-child(2) input{text-align:right}
+/* a raise and its month on one line */
+.mo-mrows{display:flex;flex-direction:column}
+.mo-mrow{display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:0 12px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.mo-mrow:last-child{border-bottom:0}
+.mo-mrow .field{gap:0}
+.mo-mrow .field>legend{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.mo-mrow .row2{gap:8px}
+.mo-picks{gap:8px}
+/* a date on the payments timeline */
+.mo-step.mile{justify-content:space-between;min-height:44px}
+.mo-mile-d{font-size:14px;font-weight:500;white-space:nowrap}
+@media (max-width:560px){.mo-row.mo-hrow{grid-template-columns:minmax(0,1fr) 108px 36px}.mo-mrow{grid-template-columns:minmax(0,1fr) 164px}}

@@ -148,10 +148,13 @@
       if (!fin(i)) return;
       var ok = !!r.recorded && fin(r.total) && fin(r.liquid);
       var home = ok && fin(r.property) ? r.property : 0;
-      map[i] = { i: i, ok: ok, top: ok ? r.total : null, home: home, cash: ok ? r.total - home : null, paid: ok && fin(r.homePaid) ? r.homePaid : 0, valued: ok && !!r.homeValued, pay: ok && r.homeFor && typeof r.homeFor === 'object' ? r.homeFor : {} };
+      map[i] = { i: i, ok: ok, top: ok ? r.total : null, home: home, aside: ok && fin(r.reserved) && r.reserved !== 0, cash: ok ? r.total - home : null, paid: ok && fin(r.homePaid) ? r.homePaid : 0, valued: ok && !!r.homeValued, pay: ok && r.homeFor && typeof r.homeFor === 'object' ? r.homeFor : {} };
     });
     return Object.keys(map).map(Number).sort(function (a, b) { return a - b; }).map(function (k) { return map[k]; });
   }
+
+  /* The line without the home holds everything else, the money set aside for it too. */
+  function cashName(list) { return list.some(function (r) { return r.aside; }) ? 'Cash, investments, CPF and set aside' : 'Cash, investments and CPF'; }
 
   /* Totals beside the points: whole thousands from $100k, two decimals from $1M, so that neighbouring months differ. */
   function total(c) {
@@ -302,12 +305,12 @@
 
     var months = [];
     for (var mi = h0; mi <= hEnd; mi++) months.push({ month: idxMonth(mi), x: Math.round(xOf(mi) * 10) / 10 });
-    var ld = deltas[deltas.length - 1], desc = 'From ' + fmtMonth(h0) + ' to ' + fmtMonth(hEnd) + '. Latest month, ' + fmtMonth(hEnd) + ': ' + (hasHome ? 'net worth including home ' + money(last.top) + ', cash, investments and CPF ' + money(last.cash) : 'net worth ' + money(last.top)) + '.' +
+    var ld = deltas[deltas.length - 1], desc = 'From ' + fmtMonth(h0) + ' to ' + fmtMonth(hEnd) + '. Latest month, ' + fmtMonth(hEnd) + ': ' + (hasHome ? 'net worth including home ' + money(last.top) + ', ' + cashName(rec).replace('Cash', 'cash') + ' ' + money(last.cash) : 'net worth ' + money(last.top)) + '.' +
       (ld ? ' The latest change is ' + money(ld.d, { sign: true }) + '.' : '') + notes.slice().sort(function (a, b) { return a.month < b.month ? -1 : 1; }).map(function (q) { return ' ' + fmtMonth(monthIdx(q.month)) + ': ' + q.text + '.'; }).join('') + ' A table of the same figures is available.';
     var svg = svgOpen(W, H, 'mc-overview', 'Net worth over time', desc, ' data-y0="' + N(plotTop - 8) + '" data-y1="' + N(yM - 14) + '"') +
       '<rect class="mc-hit" x="0" y="0" width="' + N(W) + '" height="' + N(H) + '"/>' + fills + body + lines + dots + texts + '</svg>';
     var tri = function (c, d) { return '<svg class="mc-k-tri ' + c + '" width="9" height="8" viewBox="0 0 8 7" aria-hidden="true"><path d="' + d + '"/></svg>'; };
-    var lg = '<ul class="mc-key"><li><i class="mc-k-net"></i>' + (hasHome ? 'Including home' : 'Net worth') + '</li>' + (hasHome ? '<li><i class="mc-k-cash"></i>Cash, investments and CPF</li>' : '') +
+    var lg = '<ul class="mc-key"><li><i class="mc-k-net"></i>' + (hasHome ? 'Including home' : 'Net worth') + '</li>' + (hasHome ? '<li><i class="mc-k-cash"></i>' + cashName(rec) + '</li>' : '') +
       (deltas.length ? '<li>' + tri('mc-d-up', 'M0 7 l4 -7 l4 7 Z') + tri('mc-d-dn', 'M0 0 l4 7 l4 -7 Z') + 'Change each month</li>' : '') + '</ul>';
     return { svg: svg, legend: lg, W: W, H: H, months: months, gap: gap, notes: notes };
   }
@@ -736,7 +739,7 @@
         '<tr><th scope="row">' + esc(fmtMonth(i)) + '</th><td colspan="4" class="mc-miss">Not recorded</td></tr>');
       if (r && r.ok) was = r;
     }
-    var out2 = tbl('Net worth by month', ['Month', 'Cash, investments and CPF', 'Home', 'Net worth', 'Change'], trs.reverse());
+    var out2 = tbl('Net worth by month', ['Month', cashName(rec), 'Home', 'Net worth', 'Change'], trs.reverse());
     return out2;
   }
 

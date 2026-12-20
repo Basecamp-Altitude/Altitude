@@ -13,7 +13,7 @@ Older data may also hold `plan` and `settings` records, and the fields `grows`, 
 | Collection | Fields |
 |---|---|
 | `accounts` | `name`, `group`: `cash` / `investments` / `cpf` / `reserved`, `order`, `closedFrom` (month or `''`: from that month the account is out of the form and counts as 0) |
-| `months` | id is the month. `balances`: `{accountId: cents}`, `asOf` (the day the balances were taken, or `''` for the last day of the month), `note` |
+| `months` | id is the month. `balances`: `{accountId: cents}`, `asOf` (the day the balances were taken, or `''` for the last day of the month), `holdings`: `{accountId: [{name, units}]}` units held, not part of any calculation, `note` |
 | `properties` | `name`, `price`, `bookedOn` (day), `keysOn` (day or `''`), `keysExpected` (month or `''`), `values`: `[{month, value}]` market estimates, `loan`: `{ratePct, termMonths}` or `null`, `loanBalances`: `[{month, balance}]`, `interest`: `[{month, amount}]` loan interest typed by the owner, a cost actual balances typed by the owner |
 | `payments` | `propertyId`, `date` (day, or `''` if unknown), `due` (expected month, or `''`), `label`, `amount`, `source`: `cash` / `cpf` / `loan`, `kind`: `price` / `cost`, `paid` (bool) |
 | `salary` | `from` (month), `title`, `monthly`, `note` |

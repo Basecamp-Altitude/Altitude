@@ -217,8 +217,7 @@ function renderLegend(){
   }
   VIEWS[state.view].order.forEach(k => box.append(h('button', {class:'lg', type:'button', 'aria-pressed':String(state.filter === k), title:'Show only ' + TYPES[k].label.toLowerCase() + ' moments', onclick:() => setFilter(k)},
     h('span', {class:'lg-ico'}, icon(TYPES[k].icon, 15)), TYPES[k].label)));
-  box.append(sep(), h('span', {class:'lg'}, h('span', {class:'dot-key up'}), 'Blue is a high'), h('span', {class:'lg'}, h('span', {class:'dot-key dn'}), 'Orange is a low'));
-  if (state.view === 'career') box.append(h('span', {class:'lg'}, h('span', {class:'dot-key hp'}), 'Purple band: on the HiPo list'));
+  box.append(h('span', {class:'lg-br'}), h('span', {class:'lg'}, h('span', {class:'dot-key up'}), 'Blue is a high'), h('span', {class:'lg'}, h('span', {class:'dot-key dn'}), 'Orange is a low'));
   if (state.events.some(e => inView(e) && isPlanned(e))) box.append(h('span', {class:'lg'}, 'Dashed: planned'));
   if (state.filter) box.append(h('button', {class:'lg clear', type:'button', onclick:() => setFilter(null)}, icon('x', 14), 'Show all'));
   $('keyLbl').textContent = state.filter ? 'Key · ' + TYPES[state.filter].label + ' only' : 'Key';
@@ -320,10 +319,9 @@ function emptyChart(){
   return box;
 }
 /* Draws the chart from the moments it is given and nothing else (no DOM, no state is changed): the curve, the axis range, the
-   year widths and the labels all come from evs. `all` is every moment of the view, hidden ones too: the HiPo bands are paired
-   from it, and a band is drawn only when every moment that defines it is in evs. On screen evs and all are the same. */
+   year widths and the labels all come from evs. */
 function drawChart(evs, o){
-  const {all, cw, filter} = o, both = state.view === 'both';
+  const {cw, filter} = o, both = state.view === 'both';
   const selId = o.selId && evs.some(e => e.id === o.selId) ? o.selId : null;
   const padL = 92, padR = 40, H = 490, y0 = 245, K = 32;
   const nd = new Date(), nowT = nd.getFullYear() + nd.getMonth()/12 + (nd.getDate()-1)/365;
@@ -355,7 +353,7 @@ function drawChart(evs, o){
     else { const last = pts[pts.length-1]; if (xT > last[0] + 4) extSvg += `<path class="curve-ext" d="M${last[0]} ${last[1]} H${xT}"/>`; }
   });
 
-  let bands = '', grid = '', axis = '', hip = '';
+  let bands = '', grid = '', axis = '';
   for (let i = 0; i < years; i += 2) bands += `<rect class="band" x="${lay.yearX[i]}" y="34" width="${lay.yearX[i+1] - lay.yearX[i]}" height="${H-64}"/>`;
   [5,2.5,0,-2.5,-5].forEach(s => { grid += `<line class="gl${s===0?' zero':''}" x1="${padL}" x2="${W-padR+16}" y1="${Y(s)}" y2="${Y(s)}"/>`; });
   [[5,'Best','+5'],[0,'Steady','0'],[-5,'Toughest','−5']].forEach(([s,w,n]) => {
@@ -364,24 +362,8 @@ function drawChart(evs, o){
   for (let i = 0; i <= years; i++) axis += `<text class="ax" x="${lay.yearX[i]}" y="${H-10}" text-anchor="middle">${start+i}</text>`;
   const today = `<line class="today" x1="${xT}" x2="${xT}" y1="34" y2="${H-30}"/><text class="ax" x="${xT}" y="26" text-anchor="middle">Today</text>`;
 
-  const hipoBoxes = [];
-  if (state.view === 'career') {
-    let open = null; const spans = [], seen = new Set(evs.map(e => e.id));
-    all.forEach(e => {
-      if (e.type === 'hipo_in' && !open) open = e;
-      else if (e.type === 'hipo_out' && open) { if (seen.has(open.id) && seen.has(e.id)) spans.push([pos[open.id].x, pos[e.id].x]); open = null; }
-    });
-    if (open && seen.has(open.id)) spans.push([pos[open.id].x, Math.max(xT, pos[open.id].x + 40)]);
-    spans.forEach(([a,b]) => {
-      hip += `<rect class="hipo-band" x="${a}" y="34" width="${Math.max(b-a,6)}" height="${H-64}"/><line class="hipo-edge" x1="${a}" x2="${a}" y1="34" y2="${H-30}"/>` +
-        (b - a > 40 ? `<text class="hipo-lbl" x="${a+8}" y="50">${b - a > 140 ? 'ON THE HIPO LIST' : 'HIPO'}</text>` : '');
-      if (b - a > 40) hipoBoxes.push({id:'hipo', x1:a+4, x2:a+8+(b - a > 140 ? 125 : 40), y1:36, y2:56});
-    });
-  }
-
   const R = both ? 14 : 16, ICO = both ? 16 : 20;
   const obst = Object.keys(pos).map(id => ({id, x1:pos[id].x-22, x2:pos[id].x+22, y1:pos[id].y-22, y2:pos[id].y+22}));
-  hipoBoxes.forEach(q => obst.push(q));
   const dimOf = e => !!filter && e.type !== filter;
   let placed = placeLabels(both ? evs.filter(e => e.id === selId) : evs, pos, obst, W, H);
   if (selId && !placed.some(l => l.id === selId)) {   // the selected moment always shows its label
@@ -405,7 +387,7 @@ function drawChart(evs, o){
     return `<g class="${cls}" data-id="${esc(e.id)}" tabindex="0" role="button" aria-label="${esc(name)}"><title>${esc(e.title)} · ${fmtDate(e.date)}</title><circle cx="${x}" cy="${y}" r="24" fill="transparent"/>${sel?`<circle class="halo" cx="${x}" cy="${y}" r="${R+8}"/>`:''}<circle class="ring" cx="${x}" cy="${y}" r="${R+3}"/><circle class="dot" cx="${x}" cy="${y}" r="${R}"/><use class="ico" href="#i-${t.icon}" x="${x-ICO/2}" y="${y-ICO/2}" width="${ICO}" height="${ICO}"/></g>`;
   }).join('');
 
-  const svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-label="${VIEWS[state.view].chart}. Each icon is a moment. Activate one to read its story."><defs><clipPath id="clUp"><rect x="0" y="0" width="${W}" height="${y0}"/></clipPath><clipPath id="clDn"><rect x="0" y="${y0}" width="${W}" height="${H-y0}"/></clipPath></defs>${bands}${grid}${hip}${axis}${areaSvg}${today}${guide}${extSvg}${curveSvg}${leaders}${lbls}${mk}</svg>`;
+  const svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-label="${VIEWS[state.view].chart}. Each icon is a moment. Activate one to read its story."><defs><clipPath id="clUp"><rect x="0" y="0" width="${W}" height="${y0}"/></clipPath><clipPath id="clDn"><rect x="0" y="${y0}" width="${W}" height="${H-y0}"/></clipPath></defs>${bands}${grid}${axis}${areaSvg}${today}${guide}${extSvg}${curveSvg}${leaders}${lbls}${mk}</svg>`;
   return {svg, W, H, xmap};
 }
 function renderChart(){
@@ -415,7 +397,7 @@ function renderChart(){
   if (state.error) { el.replaceChildren(h('div', {class:'empty'}, h('strong', null, 'The journey could not be loaded.'), ' Reload the page to try again.')); return; }
   if (!evs.length) { el.replaceChildren(emptyChart()); return; }
   const cw = $('chartScroll').clientWidth || 960;
-  const d = drawChart(evs, {all:evs, cw, selId:state.selId, filter:state.filter});
+  const d = drawChart(evs, {cw, selId:state.selId, filter:state.filter});
   state.xmap = d.xmap;
   el.innerHTML = d.svg;
   hint.hidden = !(d.W > cw + 4);
@@ -772,7 +754,7 @@ async function copyText(){
    read; all of that happens before the first await, and the element is gone again by then. */
 function pictureSvg(evs){
   const all = sorted(), cw = $('chartScroll').clientWidth || 960;
-  const d = drawChart(evs, {all, cw, selId:state.selId, filter:state.filter});   // a hidden selected moment is not in evs: no selection is drawn
+  const d = drawChart(evs, {cw, selId:state.selId, filter:state.filter});   // a hidden selected moment is not in evs: no selection is drawn
   const host = document.createElement('div');
   host.setAttribute('aria-hidden', 'true'); host.inert = true;
   host.style.cssText = 'position:fixed;left:-100000px;top:0;visibility:hidden;pointer-events:none;width:' + cw + 'px';
@@ -1298,8 +1280,14 @@ function readSnapshot(){
 }
 const objs = a => (Array.isArray(a) ? a : []).filter(x => x && typeof x === 'object' && typeof x.id === 'string' && x.id);
 /* What money.js may use of the page. Nothing here holds a figure. */
+const careerLink = {
+  list:() => state.events.filter(e => e.track === 'career' && !e.sample),
+  add:m => state.db.doc('events/' + m.id).set({track:'career', type:m.type, title:m.title, date:m.date, score:3, story:'', reflection:'', lesson:'', people:'', createdAt:Date.now(), updatedAt:Date.now()}),
+  move:m => state.db.doc('events/' + m.id).update({date:m.date, updatedAt:Date.now()}),
+  open:() => setView('career')
+};
 async function init(){
-  if (window.AltitudeMoneyUI) window.AltitudeMoneyUI.init({state, h, icon, $, syncInert, saveFile, ymd, fmtDate, MONTHS, undoOffer, refreshTabs:() => { renderTabs(); renderAll(); }, leave:() => { state.money = false; renderAll(); } });
+  if (window.AltitudeMoneyUI) window.AltitudeMoneyUI.init({state, career:careerLink, h, icon, $, syncInert, saveFile, ymd, fmtDate, MONTHS, undoOffer, refreshTabs:() => { renderTabs(); renderAll(); }, leave:() => { state.money = false; renderAll(); } });
   state.view = startView(); buildMonths(); bind(); renderAll();
   const snap = readSnapshot();
   if (snap !== undefined) {   // a read-only copy: never opens the store

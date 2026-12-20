@@ -65,6 +65,8 @@ test('overview: with a home, two lines that part when it is bought, and a shaded
 
 test('overview: without a home there is one line, no shading and no arrow', () => {
   const r = C.overview({ history: moves([100000, 200000]), width: 600 });
+  // money set aside is in the line without the home, and the key says so
+  assert.ok(C.overview({ history: home(12).map((r) => ({ ...r, reserved: 100000 })), width: 700 }).legend.includes('Cash, investments, CPF and set aside'));
   assert.ok(!/mc-t-cash|mc-t-home|mc-arrow/.test(r.svg)); assert.ok(r.legend.includes('Net worth') && !r.legend.includes('Cash, investments'));
 });
 

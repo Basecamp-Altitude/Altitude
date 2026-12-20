@@ -85,6 +85,20 @@
     return { rec: { id: id, name: str(field(o, 'name'), NAME_CAP), group: group, grows: field(o, 'grows') === true, order: order, closedFrom: closedFrom } };
   }
 
+  /* Holdings: {accountId: [{name, units}]}. A bad line is dropped, as with balances. */
+  function cleanHoldings(src) {
+    var out = {};
+    if (isRec(src)) Object.keys(src).forEach(function (k) {
+      if (!idOf(k) || !Array.isArray(src[k])) return;
+      var l = [];
+      src[k].slice(0, 100).forEach(function (x) {
+        var u = isRec(x) ? field(x, 'units') : null;
+        if (typeof u === 'number' && isFinite(u) && u > 0 && u <= 1e12) l.push({ name: str(field(x, 'name'), 40), units: u });
+      });
+      if (l.length) setOwn(out, k, l);
+    });
+    return out;
+  }
   function cleanMonth(o) {
     var id = field(o, 'id'); if (!isMonth(id)) return fail('bad id');
     var balances = {}, src = field(o, 'balances');
@@ -97,7 +111,7 @@
     }
     var asOf = field(o, 'asOf');
     asOf = isDay(asOf) && asOf.slice(0, 7) === id ? asOf : ''; // outside its own month: dropped
-    return { rec: { id: id, balances: balances, asOf: asOf, note: str(field(o, 'note'), NOTE_CAP) } };
+    return { rec: { id: id, balances: balances, holdings: cleanHoldings(field(o, 'holdings')), asOf: asOf, note: str(field(o, 'note'), NOTE_CAP) } };
   }
 
   // [{month, <k2>: cents}] with bad entries dropped, one per month (last wins), oldest first.
@@ -341,6 +355,21 @@
 
   function history(data, now) { return buildHistory(clean(data).data, now).rows; }
 
+  /* ---------- promotions ---------- */
+  // Every change of role in the pay records, for the Journey. Leaving a contract or an internship is a start, not a promotion.
+  function promotions(data) {
+    var out = [], role = '';
+    clean(data).data.salary.slice().sort(function (a, b) { return a.from < b.from ? -1 : a.from > b.from ? 1 : 0; }).forEach(function (s) {
+      if (!s.title || s.title === role) return;
+      if (role) {
+        var start = /^(contract|intern|temp|trainee)/i.test(role);
+        out.push({ id: ('promo-' + s.id).slice(0, 80), date: s.from, type: start ? 'role' : 'promotion', title: (start ? 'Started as ' : 'Promoted to ') + s.title });
+      }
+      role = s.title;
+    });
+    return out;
+  }
+
   /* ---------- change ---------- */
   // Between two recorded months. other = total + costs: everything that is not property costs (saving, income,
   // growth, market moves). costs is positive. Returns null if either month is not recorded.
@@ -456,5 +485,5 @@
     });
   }
 
-  return { clean: clean, history: history, change: change, earnings: earnings, property: property, shape: shape };
+  return { clean: clean, history: history, change: change, earnings: earnings, property: property, promotions: promotions, shape: shape };
 });

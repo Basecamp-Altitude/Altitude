@@ -200,6 +200,33 @@ function dayField(label, o) {
   input.addEventListener('input', () => setErr(f, ''));
   return f;
 }
+/* The units an account holds: a name and a number on each line. It starts as one quiet button. */
+function holdingsField(account, start) {
+  const rows = [], list = h('div', { class: 'mo-rows' }), f = { input: null };
+  const name = () => { addB.textContent = rows.length ? 'Add another holding' : 'Add units held'; addB.setAttribute('aria-label', addB.textContent + ' in ' + account); };
+  const addRow = x => {
+    const n = textField('Holding in ' + account, { max: 40, value: x ? x.name : '', placeholder: 'Name' }), u = textField('Units in ' + account, { max: 24, value: x ? x.units : '', placeholder: 'Units' });
+    u.input.setAttribute('inputmode', 'decimal');
+    const r = { n, u, el: h('div', { class: 'mo-row mo-hrow' }, n.el, u.el, h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Remove this holding', onclick: () => { rows.splice(rows.indexOf(r), 1); r.el.remove(); name(); addB.focus(); } }, icon('x', 18))) };
+    rows.push(r); list.append(r.el); name(); return r;
+  };
+  const addB = btn('', () => addRow(null).n.input.focus(), 'small quiet mo-left');
+  start.forEach(addRow); name();
+  f.el = h('div', { class: 'mo-holds' }, list, addB);
+  f.texts = () => rows.map(r => ({ name: r.n.input.value, units: r.u.input.value }));
+  f.read = () => {
+    const out = []; let bad = null;
+    rows.forEach(r => {
+      const nm = r.n.input.value.trim(), t = r.u.input.value.replace(/[\s,]/g, ''); setErr(r.u, '');
+      if (!nm && !t) return;
+      if (!/^(\d{1,12}(\.\d{1,8})?|\.\d{1,8})$/.test(t) || !(Number(t) > 0)) { setErr(r.u, 'Enter units, such as 120 or 0.5.'); bad = bad || r.u; return; }
+      out.push({ name: nm, units: Number(t) });
+    });
+    if (bad) { f.input = bad.input; return null; }
+    return out;
+  };
+  return f;
+}
 function checkField(label, o) {
   o = o || {};
   const input = h('input', { type: 'checkbox', id: nid('c') });
@@ -430,7 +457,7 @@ function mainAction() {
   if (!M.data) return null;
   if (M.sub === 'overview') return lastRec() ? btn('Update balances', () => openMonthForm(), 'primary') : null;
   if (M.sub === 'property') { const p = theProperty(); return p ? btn('Add payment', () => openPaymentForm({ propertyId: p.id }), 'primary') : null; }
-  if (M.sub === 'salary') return M.data.salary.length || M.data.bonuses.length ? btn(M.data.salary.length ? 'Add raise' : 'Add pay', () => openSalaryForm(), 'primary') : null;
+  if (M.sub === 'salary') return null;   // each box has its own button
   return null;
 }
 const secHead = (title, ...right) => h('div', { class: 'mo-chart-head' }, h('h2', { class: 'mo-h2' }, title), ...right);
@@ -498,18 +525,27 @@ function viewOverview() {
     gaps ? h('p', { class: 'sec-note' }, plural(gaps, 'month has', 'months have') + ' no figures. A change in grey is since the last month that has some.') : null,
     tableToggle('overview', () => mc().table({ kind: 'overview', history: M.hist }))));
   const mixBox = h('div', { class: 'mo-bar' }); mixBox.innerHTML = mc().mix(last);
-  out.append(h('div', { class: 'mo-two' }, h('div', { class: 'mo-col' }, card(secHead('What it is made of'), mixBox), monthsBlock()), accountsBlock(last, base)));
+  out.append(h('div', { class: 'mo-two' }, h('div', { class: 'mo-col' }, card(secHead('What it is made of'), mixBox), monthsBlock()), accountsBlock(last, prevOf(last))));
   return out;
 }
+const units = n => n.toLocaleString('en-US', { maximumFractionDigits: 8 });
+/* What an account holds, one line each, with the units bought or sold since the month before. */
+function holdingLines(a, last, base) {
+  const of = r => { const m = r && M.data.months.find(x => x.id === r.month); return m && m.holdings[a.id] || []; }, was = of(base);
+  return of(last).map(x => {
+    const old = was.find(y => y.name === x.name), d = old ? Number((x.units - old.units).toFixed(8)) : 0;
+    return h('span', { class: 'muted mo-sub-t' }, (x.name ? x.name + ': ' : '') + units(x.units) + (x.units === 1 ? ' unit' : ' units') + (d ? ' (' + (d > 0 ? '+' : '\u2212') + units(Math.abs(d)) + ')' : ''));
+  });
+}
 function accountsBlock(last, base) {
-  const sec = card(secHead('Accounts', btn('Manage', () => openAccountsList(), 'small quiet')), base ? h('p', { class: 'sec-note' }, 'Arrows show the change since ' + monthLabel(base.month) + '.') : null);
+  const sec = card(secHead('Accounts', btn('Manage', () => openAccountsList(), 'small quiet')), base ? h('p', { class: 'sec-note' }, 'Arrows show the change from ' + monthLabel(base.month) + '.') : null);
   GROUPS.forEach(([g, label]) => {
     const list = M.data.accounts.filter(a => a.group === g && isOpenIn(a, last.month) && last.byAccount && Object.prototype.hasOwnProperty.call(last.byAccount, a.id)).sort(byOrder);
     if (!list.length) return;
     sec.append(h('div', { class: 'mo-group' }, h('h3', { class: 'mo-group-h' }, label),
       h('ul', { class: 'mo-list' }, list.map(a => {
         const now = last.byAccount[a.id], was = base && base.byAccount ? base.byAccount[a.id] : null, d = was == null ? null : now - was;
-        return h('li', null, h('span', { class: 'mo-li-name' }, a.name), h('span', { class: 'mo-num' }, usd(now)),
+        return h('li', null, h('span', { class: 'mo-li-name' }, a.name, holdingLines(a, last, base)), h('span', { class: 'mo-num' }, usd(now)),
           h('span', { class: 'mo-chg' }, d == null ? chip(0, base ? 'New' : '', 'plain') : d === 0 ? chip(0, 'No change', 'plain') : chip(d, usd(Math.abs(d)), 'plain')));
       }))));
   });
@@ -550,20 +586,24 @@ function viewProperty() {
     barBox,
     tableToggle('property', () => mc().table(Object.assign({ kind: 'property' }, bar))),
     r.worth === paid && !r.loanBalance ? null : h('div', { class: 'mo-stats' }, stat('Counted in net worth', usd(r.worth)), r.loanBalance ? stat('Bank loan balance', usd(r.loanBalance)) : null),
-    h('dl', { class: 'mo-facts' }, p.bookedOn ? factRow('Booked', dayLabel(p.bookedOn)) : null,
-      p.keysOn ? factRow('Keys received', dayLabel(p.keysOn)) : p.keysExpected ? factRow('Keys expected', monthLong(p.keysExpected)) : null),
     h('div', { class: 'sheet-actions' }, btn('Edit property', () => openPropertyForm(p.id), 'small'), btn('Market estimates', () => openSeriesForm(p.id, 'values'), 'small'), btn('Loan balances', () => openSeriesForm(p.id, 'loanBalances'), 'small'))));
   const steps = r.schedule.filter(x => x.kind !== 'cost'), costs = r.schedule.filter(x => x.kind === 'cost');
   const nextPay = (steps.find(x => !x.paid) || {}).id;
+  /* the booking and the keys are dates on the same timeline as the payments */
+  const line = steps.map(x => ({ at: x.paid && x.date ? x.date : x.due ? x.due + '-99' : '9999', el: stepRow(x, x.paid ? 'done' : x.id === nextPay ? 'next' : 'later') }));
+  const keysAt = p.keysOn || (p.keysExpected ? p.keysExpected + '-99' : '');
+  if (keysAt) { const i = line.findIndex(x => x.at > keysAt); line.splice(i < 0 ? line.length : i, 0, { el: dateRow(p.keysOn ? 'Keys received' : 'Keys expected', p.keysOn ? dayLabel(p.keysOn) : monthLong(p.keysExpected)) }); }
+  if (p.bookedOn) line.unshift({ el: dateRow('Booked', dayLabel(p.bookedOn)) });
   out.append(card(secHead('Payments'),
-    steps.length ? h('ol', { class: 'mo-steps' }, steps.map(x => stepRow(x, x.paid ? 'done' : x.id === nextPay ? 'next' : 'later'))) : h('p', { class: 'muted' }, 'No payments yet. Add the ones you have made and the ones you expect.')));
+    line.length ? h('ol', { class: 'mo-steps' }, line.map(x => x.el)) : null, steps.length ? null : h('p', { class: 'muted' }, 'No payments yet. Add the ones you have made and the ones you expect.')));
   if (r.issues.length) out.append(h('div', { class: 'banner mo-note' }, h('p', null, plural(r.issues.length, 'payment is', 'payments are') + ' marked as paid without a date, so ' + (r.issues.length === 1 ? 'it is' : 'they are') + ' not counted yet. Open it and add the date.')));
   out.append(card(secHead('Costs', h('span', { class: 'mo-num' }, usd(costs.filter(x => x.paid).reduce((a, x) => a + x.amount, r.interest)))), h('p', { class: 'sec-note' }, 'Already spent, loan interest included. Not counted in net worth.'),
     h('ol', { class: 'mo-steps' }, costs.map(x => stepRow(x, x.paid ? 'done' : 'later')), interestRow(p, r))));
   return out;
 }
 const factRow = (a, b) => h('div', null, h('dt', null, a), h('dd', null, b));
-const SRC = { cash: 'cash', cpf: 'CPF', loan: 'bank loan' };
+const dateRow = (name, when) => h('li', { class: 'mo-step mile' }, h('span', { class: 'mo-step-n' }, name), h('span', { class: 'mo-mile-d' }, when));
+const SRC = { cash: 'Cash', cpf: 'CPF', loan: 'Bank loan' };
 function stepRow(x, kind) {
   const when = x.paid ? (x.date ? dayLabel(x.date) : 'Date to be confirmed') : x.due ? 'Expected ' + monthLong(x.due) : 'Date to be confirmed';
   const state = kind === 'done' ? 'Paid' : kind === 'next' ? 'Next' : 'Later';
@@ -602,15 +642,19 @@ function viewSalary() {
     h('p', { class: 'sec-note' }, 'Select a year to compare it with the year before. The percentage above each bar is the change in total pay.' + (e.steps.some(s => s.title) ? ' The arrows show your role at the time.' : '') + (ys.some(x => x.partial) ? ' Part year: not all twelve months are included.' : '')),
     tableToggle('salary', () => mc().table({ kind: 'salary', earnings: e }))));
   const steps = e.steps.slice().reverse(), top = steps.reduce((a, s) => Math.max(a, s.monthly), 0);
-  if (steps.length) out.append(card(secHead('Monthly base pay', h('span', { class: 'sec-note' }, 'Select a row to edit it.')),
-    h('ul', { class: 'mo-pays' }, steps.map((s, i) => payRow({ name: s.title || 'Pay', sub: 'from ' + monthLabel(s.from), amount: s.monthly, top, now: !i, pct: s.changePct,
-      say: 'Edit pay from ' + monthLabel(s.from) + ': ' + (s.title || 'Pay') + ', ' + usd(s.monthly) + ' a month', open: () => openSalaryForm(M.data.salary.filter(x => x.from === s.from).pop().id) })))));
+  const plan = promotionPlan(), todo = plan.filter(x => x.todo);
+  out.append(card(secHead('Monthly base pay', btn(steps.length ? 'Add raise' : 'Add pay', () => openSalaryForm(), 'small quiet')),
+    steps.length ? h('p', { class: 'sec-note' }, 'Select a row to edit it.') : null,
+    steps.length ? h('ul', { class: 'mo-pays' }, steps.map((s, i) => payRow({ name: s.title || 'Pay', sub: 'from ' + monthLabel(s.from), amount: s.monthly, top, now: !i, pct: s.changePct,
+      say: 'Edit pay from ' + monthLabel(s.from) + ': ' + (s.title || 'Pay') + ', ' + usd(s.monthly) + ' a month', open: () => openSalaryForm(M.data.salary.filter(x => x.from === s.from).pop().id) }))) : h('p', { class: 'muted' }, 'No pay added.'),
+    steps.length > 1 ? h('div', { class: 'sheet-actions' }, btn('Change raise months', () => openRaiseMonths(), 'small'),
+      todo.length ? btn(todo.some(x => x.todo === 'add') ? 'Add promotions to Journey' : 'Update promotions on Journey', () => openPromotions(), 'small') : null) : null));
   /* each bonus against the one before it of the same kind: cash with cash, shares with shares */
   const bon = M.data.bonuses.slice().sort((a, b) => a.paidOn < b.paidOn ? 1 : -1), most = bon.reduce((a, b) => Math.max(a, b.amount), 0);
   const gain = (b, i) => { const p = bon.slice(i + 1).find(x => x.kind === b.kind); return p && p.amount > 0 ? Math.round((b.amount - p.amount) / p.amount * 1000) / 10 : null; };
   out.append(card(secHead('Bonuses', btn('Add bonus', () => openBonusForm(), 'small quiet')),
     bon.length ? h('p', { class: 'sec-note' }, 'Select a row to edit it. Each bonus is compared with the one before it.') : null,
-    bon.length ? h('ul', { class: 'mo-pays' }, bon.map((b, i) => payRow({ name: monthLabel(b.paidOn), sub: b.kind === 'shares' ? 'in shares' : 'in cash', amount: b.amount, top: most, now: !i, pct: gain(b, i),
+    bon.length ? h('ul', { class: 'mo-pays' }, bon.map((b, i) => payRow({ name: monthLabel(b.paidOn), sub: b.kind === 'shares' ? 'Shares' : 'Cash', amount: b.amount, top: most, now: !i, pct: gain(b, i),
       say: 'Edit bonus from ' + monthLabel(b.paidOn) + (b.kind === 'shares' ? ', in shares' : '') + ': ' + usd(b.amount), open: () => openBonusForm(b.id) }))) : h('p', { class: 'muted' }, 'No bonuses added.')));
   return out;
 }
@@ -687,6 +731,7 @@ function openMonthForm(o) {
   const st = statusLine();
   const F = { month: '', rows: new Map(), asOf: null };
   const priorOf = month => { const l = recorded().filter(r => r.month < month); return l.length ? l[l.length - 1] : null; };
+  const holds = () => { const t = {}; F.holds.forEach((x, id) => { t[id] = x.texts(); }); return t; };
   function updateTotal() {
     const bal = {}; let ok = true;
     F.rows.forEach((f, id) => { const r = parseAmount(f.input.value, { negative: true }); if (!r.ok || r.blank) ok = false; else bal[id] = r.cents; });
@@ -702,7 +747,7 @@ function openMonthForm(o) {
     } catch (e) { total.textContent = ''; }
   }
   let draftOn = !!o.draft;
-  function load(month, texts) {
+  function load(month, texts, heldTexts) {
     F.month = month;
     const dv = draftOn ? d.vals : null, dd0 = draftOn ? d : null; draftOn = false;
     const existing = M.data.months.find(m => m.id === month), prior = priorOf(month);
@@ -714,7 +759,7 @@ function openMonthForm(o) {
       minMsg: 'Choose a day in ' + monthLong(month) + '.', maxMsg: month === M.now ? 'Balances cannot be taken on a day that has not happened yet.' : 'Choose a day in ' + monthLong(month) + '.' });
     asOfBox.replaceChildren(F.asOf.el);
     info.textContent = (existing ? monthLabel(month) + ' is already recorded. You are editing it.' : prior ? 'Last month\u2019s balances are filled in. Change what has moved.' : 'Enter what each account holds.') + ' Payments made after the date above are counted next month.';
-    F.rows = new Map(); accBox.replaceChildren();
+    F.rows = new Map(); F.holds = new Map(); accBox.replaceChildren();
     const accts = openAccountsIn(month);
     GROUPS.forEach(([g, label]) => {
       const list = accts.filter(a => a.group === g); if (!list.length) return;
@@ -725,7 +770,11 @@ function openMonthForm(o) {
         const f = amountField(a.name, { cents: typeof start === 'number' ? start : null, negative: g === 'cash', cls: 'mo-line' });
         if (typed != null) f.input.value = typed;
         f.onType = updateTotal; f.input.addEventListener('blur', updateTotal);
-        F.rows.set(a.id, f); fs.append(f.el);
+        F.rows.set(a.id, f);
+        if (g !== 'investments') { fs.append(f.el); return; }
+        const src = existing || (prior && M.data.months.find(x => x.id === prior.month)), was = heldTexts || (dd0 && dd0.holds) || {};
+        const held = holdingsField(a.name, was[a.id] || ((src && src.holdings[a.id]) || []).map(x => ({ name: x.name, units: units(x.units) })));
+        F.holds.set(a.id, held); fs.append(h('div', { class: 'mo-hwrap' }, f.el, held.el));
       });
       accBox.append(fs);
     });
@@ -746,7 +795,7 @@ function openMonthForm(o) {
     const m = F.month; closeSheet(); await removeRecord('months', m, 'Month deleted.').catch(() => {});
   });
   const manage = btn('Add or change accounts', () => {
-    const snap = { month: F.month, vals: texts(), note: noteF.input.value, asOf: F.asOf.input.value };
+    const snap = { month: F.month, vals: texts(), holds: holds(), note: noteF.input.value, asOf: F.asOf.input.value };
     openAccountsList({ back: () => openMonthForm({ draft: snap, keep: true }), keep: true });
   }, 'small quiet mo-left');
   const form = formEl([
@@ -760,13 +809,15 @@ function openMonthForm(o) {
     const bal = Object.assign({}, (M.data.months.find(m => m.id === month) || { balances: {} }).balances);
     let bad = null;
     F.rows.forEach((f, id) => { const r = f.read(); if (r == null) { if (!bad) bad = f; } else bal[id] = r.cents; });
+    const old = M.data.months.find(m => m.id === month), keep = Object.assign({}, old ? old.holdings : {});
+    F.holds.forEach((x, id) => { const l = x.read(); if (l == null) { if (!bad) bad = x; } else if (l.length) keep[id] = l; else delete keep[id]; });
     if (bad) { bad.input.focus(); return; }
     await guarded(st, [saveB], async () => {
-      await savePath('months', month, { balances: bal, asOf: day === month + '-' + pad2(lastDayOf(month)) ? '' : day, note: noteF.read() || '' });
+      await savePath('months', month, { balances: bal, holdings: keep, asOf: day === month + '-' + pad2(lastDayOf(month)) ? '' : day, note: noteF.read() || '' });
       closeSheet(); return true;
     });
   });
-  openSheet('Update balances', [form], { keep: !!o.keep, onData: () => { if (!sh.open) return; const t = texts(), day = F.asOf.input.value; load(F.month, t); F.asOf.input.value = day; } });
+  openSheet('Update balances', [form], { keep: !!o.keep, onData: () => { if (!sh.open) return; const t = texts(), u = holds(), day = F.asOf.input.value; load(F.month, t, u); F.asOf.input.value = day; } });
 }
 
 /* ---------- accounts ---------- */
@@ -821,7 +872,7 @@ function openAccountForm(id, o) {
           const later = M.data.months.some(x => x.id >= m && x.balances[a.id]);
           const doClose = async () => {
             try {
-              for (const mo of M.data.months.filter(x => x.id >= m && x.balances[a.id])) await savePath('months', mo.id, { balances: Object.assign({}, mo.balances, { [a.id]: 0 }), asOf: mo.asOf, note: mo.note });
+              for (const mo of M.data.months.filter(x => x.id >= m && x.balances[a.id])) await savePath('months', mo.id, { balances: Object.assign({}, mo.balances, { [a.id]: 0 }), holdings: mo.holdings, asOf: mo.asOf, note: mo.note });
               await savePath('accounts', a.id, accountData(a, { closedFrom: m })); back();
             } catch (e) { st.set('Could not save. Try again.'); }
           };
@@ -969,6 +1020,58 @@ function openSalaryForm(id) {
   });
   openSheet(s ? 'Edit pay' : M.data.salary.length ? 'Add raise' : 'Add pay', [form]);
 }
+/* Every raise in one list, to correct the months together. */
+function openRaiseMonths() {
+  const st = statusLine(), saveB = saveBtn('Save'), info = h('p', { class: 'sec-note', role: 'status' });
+  const rows = M.data.salary.slice().sort((a, b) => a.from < b.from ? 1 : -1).map(s => {
+    const m = monthField((s.title || 'Pay') + ' from ' + monthLabel(s.from), { value: s.from });
+    return { s, m, el: h('div', { class: 'mo-mrow' }, h('span', { class: 'mo-li-name' }, s.title || 'Pay', h('span', { class: 'muted mo-sub-t' }, usd(s.monthly) + ' a month')), m.el) };
+  });
+  const jan = rows.filter(r => r.m.sel.value === '1');
+  const move = jan.length ? btn('Move all January raises to March', () => {
+    jan.forEach(r => { if (r.m.sel.value === '1') { r.m.sel.value = '3'; setErr(r.m, ''); } });
+    info.textContent = plural(jan.length, 'raise', 'raises') + ' moved to March. Save to keep the change.'; move.hidden = true;
+  }, 'small mo-left') : null;
+  const form = formEl([h('p', { class: 'sec-note' }, 'Set the month each raise started. Pay for the year is worked out from these months.'), move, info,
+    h('div', { class: 'mo-mrows' }, rows.map(r => r.el)), st.el, actions(sp(), cancelBtn(), saveB)], async () => {
+    const at = rows.map(r => r.m.read()); if (at.some(m => m == null)) return;
+    const twice = rows.find((r, i) => at.indexOf(at[i]) !== i);
+    if (twice) { setErr(twice.m, 'Another raise already has this month.'); twice.m.sel.focus(); return; }
+    await guarded(st, [saveB], async () => {
+      for (let i = 0; i < rows.length; i++) { const s = rows[i].s; if (at[i] !== s.from) await savePath('salary', s.id, { from: at[i], title: s.title, monthly: s.monthly, note: s.note }); }
+      closeSheet(); return true;
+    });
+  });
+  openSheet('Change raise months', [form]);
+}
+/* Promotions in the pay records against the career moments on the Journey. todo: 'add', 'move' (its month has changed) or ''. */
+function promotionPlan() {
+  const ev = H.career.list(), used = new Set();
+  return calc().promotions(M.data).map(p => {
+    const own = ev.find(e => e.id === p.id);
+    if (own) return Object.assign({ was: own.date, todo: own.date === p.date ? '' : 'move' }, p);
+    const same = ev.find(e => !used.has(e.id) && e.id.indexOf('promo-') !== 0 && e.type === p.type && e.date.slice(0, 4) === p.date.slice(0, 4));
+    if (same) used.add(same.id);
+    return Object.assign({ was: same ? same.date : '', todo: same ? '' : 'add' }, p);
+  });
+}
+function openPromotions() {
+  const st = statusLine(), plan = promotionPlan(), adding = plan.some(p => p.todo === 'add'), saveB = saveBtn(adding ? 'Add to Journey' : 'Update');
+  const rows = plan.map(p => ({ p, c: p.todo ? checkField(p.title + ', ' + monthLabel(p.date), { checked: true, help: p.todo === 'move' ? 'Moves from ' + monthLabel(p.was) + '.' : null }) : null }));
+  const form = formEl([h('p', { class: 'sec-note' }, 'Adds each one to the Career chart as a moment. Only the role and the month are copied, never your pay. Journey is not encrypted.'),
+    h('div', { class: 'mo-view mo-picks' }, rows.map(r => r.c ? r.c.el : h('p', { class: 'sec-note' }, r.p.title + ': already on your Journey, ' + monthLabel(r.p.was) + '.'))), st.el, actions(sp(), cancelBtn(), saveB)], async () => {
+    const pick = rows.filter(r => r.c && r.c.read()).map(r => r.p);
+    if (!pick.length) { st.set('Choose at least one.'); return; }
+    await guarded(st, [saveB], async () => {
+      for (const p of pick) await (p.todo === 'move' ? H.career.move(p) : H.career.add(p));
+      render(true);
+      openSheet('Journey updated', [h('p', null, plural(pick.length, 'moment is', 'moments are') + ' now on your Career chart. Open one there to add its story or change how high it sits.'),
+        actions(sp(), h('button', { type: 'button', class: 'btn', onclick: () => closeSheet() }, 'Done'), btn('Open Journey', () => { closeSheet(); H.career.open(); }, 'primary'))], { keep: true });
+      return true;
+    });
+  });
+  openSheet('Promotions on your Journey', [form]);
+}
 function openBonusForm(id) {
   const b = id ? M.data.bonuses.find(x => x.id === id) : null;
   const monthF = monthField('Paid in', { value: b ? b.paidOn : '' }), amtF = amountField('Amount', { cents: b ? b.amount : null });
@@ -1012,7 +1115,7 @@ function openImport() {
   });
   function show(r) {
     const d = r.data, months = d.months.map(m => m.id).sort(), rows = calc().history(d, M.now).filter(x => x.recorded), last = rows[rows.length - 1];
-    const have = new Map(); FILE_COLLS.forEach(c => M.money.list(c).forEach(x => have.set(c + '/' + x.id, bare(x))));
+    const have = new Map(); FILE_COLLS.forEach(c => { M.money.list(c).forEach(x => have.set(c + '/' + x.id, bare(x))); M.data[c].forEach(x => have.set(c + '/' + x.id, bare(x))); });   // the checked record, so a field added later is not a difference
     const todo = r.recs.filter(x => !have.has(x.path) || !sameRec(have.get(x.path), x.data)), replaced = todo.filter(x => have.has(x.path)).length;
     const facts = [['Accounts', d.accounts.length], ['Months', months.length ? months.length + ' (' + monthLabel(months[0]) + ' to ' + monthLabel(months[months.length - 1]) + ')' : 0], ['Properties', d.properties.length], ['Payments and costs', d.payments.length],
       ['Pay records', d.salary.length], ['Bonuses', d.bonuses.length]].filter(x => x[1]);

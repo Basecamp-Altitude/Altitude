@@ -468,3 +468,16 @@ test('earnings: base pay and bonus have their own yearly change', () => {
     [2024, 50, 50, 50],
     [2025, -14.3, 0, -100]]);
 });
+
+test('holdings: good lines are kept, bad ones dropped, and older months have none', () => {
+  const m = h => C.clean({ accounts: [], months: [{ id: '2026-01', balances: {}, holdings: h }] }).data.months[0].holdings;
+  assert.deepEqual(m(undefined), {}); assert.deepEqual(m([1]), {});
+  assert.deepEqual(m({ a: [{ name: 'Fund', units: 1.5 }, { name: 'x', units: -1 }, { units: '3' }, null, { units: 2 }], b: 'no', c: [] }), { a: [{ name: 'Fund', units: 1.5 }, { name: '', units: 2 }] });
+});
+
+test('promotions: each change of role, with a contract counted as a start', () => {
+  const s = (id, from, title) => ({ id, from, title, monthly: 1000, note: '' });
+  const out = C.promotions({ salary: [s('c', '2020-03', 'Analyst'), s('a', '2018-01', 'Contract'), s('b', '2018-06', 'Assistant'), s('d', '2021-03', 'Analyst'), s('e', '2021-07', ''), s('f', '2022-03', 'Manager')] });
+  assert.deepEqual(out, [{ id: 'promo-b', date: '2018-06', type: 'role', title: 'Started as Assistant' }, { id: 'promo-c', date: '2020-03', type: 'promotion', title: 'Promoted to Analyst' }, { id: 'promo-f', date: '2022-03', type: 'promotion', title: 'Promoted to Manager' }]);
+  assert.deepEqual(C.promotions({}), []);
+});

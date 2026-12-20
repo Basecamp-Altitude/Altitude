@@ -115,8 +115,8 @@ dev('first use: passphrase, accounts, first month, second month filled in, overv
   await sheet(page).getByLabel('Month, month').selectOption(String(+first.slice(5)));
   await sheet(page).getByLabel('Month, year').fill(first.slice(0, 4));
   await sheet(page).getByLabel('Everyday').fill('12,300');
-  await sheet(page).getByLabel('Brokerage').fill('$48 700');
-  await sheet(page).getByLabel('Brokerage').blur();
+  await sheet(page).getByLabel('Brokerage', { exact: true }).fill('$48 700');
+  await sheet(page).getByLabel('Brokerage', { exact: true }).blur();
   await expect(sheet(page).getByText('Total $61,000')).toBeVisible();
   await sheet(page).getByRole('button', { name: 'Save' }).click();
   await expect(sheet(page)).toBeHidden();
@@ -126,9 +126,9 @@ dev('first use: passphrase, accounts, first month, second month filled in, overv
   await sheet(page).getByLabel('Month, month').selectOption(String(+second.slice(5)));
   await sheet(page).getByLabel('Month, year').fill(second.slice(0, 4));
   await expect(sheet(page).getByLabel('Everyday')).toHaveValue('12,300');
-  await expect(sheet(page).getByLabel('Brokerage')).toHaveValue('48,700');
+  await expect(sheet(page).getByLabel('Brokerage', { exact: true })).toHaveValue('48,700');
   await expect(sheet(page).getByText('Last month\u2019s balances are filled in. Change what has moved.')).toBeVisible();
-  await sheet(page).getByLabel('Brokerage').fill('49,700');
+  await sheet(page).getByLabel('Brokerage', { exact: true }).fill('49,700');
   await expect(sheet(page).getByText('Total $62,000, up $1,000')).toBeVisible();
   await sheet(page).getByRole('button', { name: 'Save' }).click();
   await expect(page.locator('.mo-big')).toHaveText('$62,000');
@@ -413,11 +413,11 @@ test.describe('forms', () => {
       else await expect(err, typed).toContainText(msg);
     }
     // a negative amount is refused where it makes no sense
-    const inv = sheet(page).getByLabel('Brokerage');
+    const inv = sheet(page).getByLabel('Brokerage', { exact: true });
     await inv.fill('-5'); await inv.blur();
     await expect(sheet(page).getByText('This amount cannot be negative.')).toBeVisible();
     // converted without floating point errors: 0.29 is 29 cents, 1.15 is 115 cents
-    await f.fill('0.29'); await sheet(page).getByLabel('Brokerage').fill('1.15'); await sheet(page).getByRole('button', { name: 'Save' }).click();
+    await f.fill('0.29'); await sheet(page).getByLabel('Brokerage', { exact: true }).fill('1.15'); await sheet(page).getByRole('button', { name: 'Save' }).click();
     await expect(sheet(page)).toBeHidden();
     const cents = await page.evaluate(() => { const m = window.__money.list('months'); const cur = m.sort((a, b) => a.id < b.id ? 1 : -1)[0]; return [cur.balances.a1, cur.balances.a2]; });
     expect(cents).toEqual([29, 115]);
@@ -467,7 +467,7 @@ test.describe('forms', () => {
     await expect(sheet(page).getByText(/Closed from/)).toBeVisible();
     await sheet(page).getByRole('button', { name: 'Done' }).click();
     await page.getByRole('button', { name: 'Update balances' }).first().click();
-    await expect(sheet(page).getByLabel('Brokerage')).toHaveCount(0);
+    await expect(sheet(page).getByLabel('Brokerage', { exact: true })).toHaveCount(0);
     await expect(sheet(page).getByLabel('Everyday')).toBeVisible();
     await sheet(page).getByRole('button', { name: 'Cancel' }).click();
     // reopen
@@ -542,7 +542,7 @@ test.describe('the four views', () => {
     await expect(page.getByText('Set aside for property').first()).toBeVisible();
     // the home is told by an arrow on the chart, not by an entry in the key
     await expect(page.locator('#moChart .mc-arrow').first()).toBeVisible(); await expect(page.locator('#moChart .mc-note').first()).toContainText('Home bought');
-    await expect(page.locator('.mc-key')).toContainText('Cash, investments and CPF'); await expect(page.locator('.mc-key')).not.toContainText('Your home');
+    await expect(page.locator('.mc-key')).toContainText('Cash, investments, CPF and set aside'); await expect(page.locator('.mc-key')).not.toContainText('Your home');
     await expect(page.locator('#moChart .mc-mk')).toHaveCount(0);
   });
 
@@ -552,7 +552,10 @@ test.describe('the four views', () => {
     await expect(page.locator('.mo-big')).toContainText('% paid');
     await expect(page.locator('.mc-prop')).toBeVisible();
     await expect(page.getByText('Date to be confirmed').first()).toBeVisible();
-    await expect(page.locator('.mo-step').first().getByText('Paid', { exact: true })).toBeVisible();
+    // the booking opens the timeline, and the keys stand among the payments by date
+    const line = page.locator('.mo-card').filter({ has: page.getByRole('heading', { name: 'Payments' }) }).locator('.mo-step');
+    await expect(line.first()).toContainText('Booked'); await expect(line.nth(1).getByText('Paid', { exact: true })).toBeVisible(); await expect(line.nth(1)).toContainText(', Cash');
+    await expect(line.nth(4)).toContainText('Keys expected'); await expect(line.nth(5)).toContainText('Date to be confirmed'); await expect(page.locator('.mo-facts')).toHaveCount(0);
     await expect(page.locator('.mo-step .mo-chip.next')).toBeVisible();
     await expect(page.locator('.mc-prop')).toContainText('5.00%');
     await expect(page.getByText('Already spent, loan interest included. Not counted in net worth.')).toBeVisible();
@@ -582,6 +585,7 @@ test.describe('the four views', () => {
     await expect(page.locator('#moChart svg.mc-svg')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Monthly base pay' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Bonuses' })).toBeVisible();
+    const pay = page.locator('.mo-card').filter({ has: page.getByRole('heading', { name: 'Monthly base pay' }) }); await expect(pay.getByRole('button', { name: 'Add raise' })).toBeVisible(); await expect(page.getByRole('button', { name: 'Add raise' })).toHaveCount(1);
     await expect(page.locator('#moChart .mc-role-n')).toHaveText(['Analyst', 'Senior analyst']);
     // bonuses look like the pay rows: bar, amount, change from the one before
     await page.evaluate(() => window.__money.set('bonuses/b2', { paidOn: '2026-03', amount: 1800000, kind: 'cash', note: '' }));
@@ -597,14 +601,58 @@ test.describe('the four views', () => {
   });
 });
 
+test.describe('units, raise months and promotions', () => {
+  const money = (page, c) => page.evaluate(x => window.__money.list(x), c);
+  test('units held are kept with the month, filled in, checked, and shown with the change', async ({ page }) => {
+    await openMoneyWithData(page);
+    const box = sheet(page), add = box.getByRole('button', { name: 'Add units held in Brokerage' }), account = page.locator('.mo-list li').filter({ hasText: 'Brokerage' });
+    await page.evaluate(async id => { const { id: _, ...m } = window.__money.list('months').find(x => x.id === id); await window.__money.set('months/' + id, { ...m, holdings: { a2: [{ name: 'World fund', units: 100 }] } }); }, monthAgo(1));
+    await page.getByRole('button', { name: 'Update balances' }).click();
+    await expect(box.getByRole('button', { name: /^Add units held/ })).toHaveCount(1);        // investments only
+    await add.click(); await expect(box.getByPlaceholder('Name')).toBeFocused();
+    await box.getByPlaceholder('Name').fill('World fund'); await box.getByPlaceholder('Units').fill('lots'); await box.getByRole('button', { name: 'Save' }).click();
+    await expect(box.getByText('Enter units, such as 120 or 0.5.')).toBeVisible(); await expect(box.getByPlaceholder('Units')).toBeFocused();
+    await box.getByPlaceholder('Units').fill('1,120.5');
+    await page.evaluate(() => window.__money.set('bonuses/zz', { paidOn: '2025-04', amount: 100, kind: 'cash', note: '' }));
+    await expect(box.getByPlaceholder('Units')).toHaveValue('1,120.5');                        // new data arriving does not lose what was typed
+    await box.getByRole('button', { name: 'Save' }).click(); await expect(box).toBeHidden();
+    await expect(account).toContainText('World fund: 1,120.5 units (+1,020.5)'); await expect(account).toContainText('$53,700');
+    expect((await money(page, 'months')).find(m => m.id === monthAgo(0)).holdings).toEqual({ a2: [{ name: 'World fund', units: 1120.5 }] });
+    await page.getByRole('button', { name: 'Update balances' }).click(); await expect(box.getByPlaceholder('Units')).toHaveValue('1,120.5');
+    await box.getByRole('button', { name: 'Remove this holding' }).click(); await box.getByRole('button', { name: 'Save' }).click(); await expect(box).toBeHidden();
+    await expect(account).not.toContainText('units'); expect((await money(page, 'months')).find(m => m.id === monthAgo(0)).holdings).toEqual({});
+  });
+  test('January raises move to March together, and promotions go to the Journey without any pay', async ({ page }) => {
+    await openMoneyWithData(page);
+    await page.evaluate(() => window.__money.set('salary/s3', { from: '2026-01', title: 'Manager', monthly: 950000, note: 'Kept' }));
+    await page.getByRole('tab', { name: 'Salary' }).click();
+    const box = sheet(page), before = await page.evaluate(() => window.__store.exportAll().events.length);
+    await page.getByRole('button', { name: 'Add promotions to Journey' }).click(); await expect(box.getByRole('checkbox')).toHaveCount(2);
+    await box.getByLabel('Promoted to Senior analyst, Jul 2024').uncheck(); await box.getByRole('button', { name: 'Add to Journey' }).click();
+    await expect(box.getByText('1 moment is now on your Career chart.')).toBeVisible(); await box.getByRole('button', { name: 'Done' }).click();
+    await page.getByRole('button', { name: 'Change raise months' }).click(); await box.getByRole('button', { name: 'Move all January raises to March' }).click();
+    await expect(box.getByText('2 raises moved to March. Save to keep the change.')).toBeVisible();
+    await box.getByLabel('Senior analyst from Jul 2024, month').selectOption('3'); await box.getByLabel('Senior analyst from Jul 2024, year').fill('2026'); await box.getByRole('button', { name: 'Save' }).click();
+    await expect(box.getByText('Another raise already has this month.')).toBeVisible();
+    await box.getByLabel('Senior analyst from Jul 2024, month').selectOption('7'); await box.getByLabel('Senior analyst from Jul 2024, year').fill('2024'); await box.getByRole('button', { name: 'Save' }).click(); await expect(box).toBeHidden();
+    expect((await money(page, 'salary')).map(s => [s.id, s.from, s.monthly, s.note]).sort()).toEqual([['s1', '2022-03', 600000, ''], ['s2', '2024-07', 800000, ''], ['s3', '2026-03', 950000, 'Kept']]);
+    await page.getByRole('button', { name: 'Add promotions to Journey' }).click(); await expect(box.getByText('Moves from Jan 2026.')).toBeVisible(); await box.getByRole('button', { name: 'Add to Journey' }).click();
+    await box.getByRole('button', { name: 'Open Journey' }).click(); await expect(page.locator('#chart')).toBeVisible(); await expect(page.locator('#money')).toBeHidden();
+    const ev = await page.evaluate(() => window.__store.exportAll().events); expect(ev.length).toBe(before + 2);
+    const mine = ev.filter(e => e.id.startsWith('promo-')); expect(mine.map(e => [e.date, e.type, e.title]).sort()).toEqual([['2024-07', 'promotion', 'Promoted to Senior analyst'], ['2026-03', 'promotion', 'Promoted to Manager']]);
+    expect(JSON.stringify(mine)).not.toMatch(/950000|800000|9,500|8,000/);
+    await moneyTab(page).click(); await page.getByRole('tab', { name: 'Salary' }).click(); await expect(page.getByRole('button', { name: /promotions/ })).toHaveCount(0);   // nothing left to add
+  });
+});
+
 test.describe('what changed', () => {
   const pick = (page, name) => page.getByRole('group', { name: 'Compare with' }).getByRole('button', { name }).click();
   test('overview: the month to compare with is the reader\u2019s choice, for the headline, the accounts and the chart', async ({ page }) => {
     await openMoneyWithData(page);
     const label = k => new Date(monthAgo(k) + '-01T12:00').toLocaleString('en', { month: 'short' }) + ' ' + monthAgo(k).slice(0, 4), said = page.locator('.mo-vs').first();
     await pick(page, 'Last month'); await expect(said).toHaveText('compared with ' + label(1)); await expect(page.locator('.mo-change')).toContainText('Up $3,000');
-    await expect(page.getByText('Arrows show the change since ' + label(1) + '.')).toBeVisible();
-    await pick(page, 'Since start'); await expect(said).toHaveText('compared with ' + label(5));
+    const step = page.getByText('Arrows show the change from ' + label(1) + '.'); await expect(step).toBeVisible();
+    await pick(page, 'Since start'); await expect(said).toHaveText('compared with ' + label(5)); await expect(step).toBeVisible();   // the accounts stay month on month
     await expect(page.getByRole('button', { name: 'Since start' })).toBeFocused();
     await page.getByLabel('Compare with another month').selectOption(monthAgo(2)); await expect(said).toHaveText('compared with ' + label(2));
     await expect(page.locator('.mo-change')).toContainText('Up $6,000');
