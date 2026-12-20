@@ -60,7 +60,7 @@ test.describe('the graph is one tone', () => {
       expect(r.up).toBe(r.line);
       expect(r.down).toBe(r.line);
       expect(r.dots).toEqual([r.line]);
-      expect(Number(r.dnOp)).toBeLessThan(Number(r.upOp));
+      expect(r.dnOp).toBe(r.upOp);   // same strength above and below zero
     }
   });
 });
