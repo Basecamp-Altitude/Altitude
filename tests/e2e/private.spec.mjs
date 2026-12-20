@@ -414,14 +414,14 @@ test.describe('the picture', () => {
 
   test.describe('HiPo moments', () => {
     test.use({ seed: { meta: {}, photos: [], events: [mk('b1', '2016-03', 'Start', 'win', 2), mk('hi', '2017-02', 'Joined list', 'hipo_in', 4), mk('ho', '2019-05', 'Left list', 'hipo_out', -2)] } });
-    test('are icons only: no band is drawn, and the highs and lows start their own line of the key', async ({ page }) => {
+    test('are icons only: no band is drawn, and the high-and-low note starts its own line of the key', async ({ page }) => {
       await spy(page);
       await openApp(page);
       expect(await page.locator('#chart').innerHTML()).not.toMatch(/hipo-/);
       expect((await makePicture(page)).svg).not.toMatch(/hipo-/);
       await expect(page.locator('#legend')).not.toContainText('Purple');
       await page.locator('#keyBox').evaluate(d => { d.open = true; });
-      const at = s => page.locator('#legend').getByText(s, { exact: true }).boundingBox(), hi = await at('Blue is a high'), last = await at('Setback');
+      const at = s => page.locator('#legend').getByText(s, { exact: true }).boundingBox(), hi = await at('Higher on the line is a high point, lower is a tough one.'), last = await at('Setback');
       expect(hi.y).toBeGreaterThan(last.y + 8);
       expect(hi.x).toBeLessThan((await page.locator('#legend').boundingBox()).x + 40);
     });

@@ -20,6 +20,7 @@ Altitude is a personal career and life lifeline chart. It started as a claude.ai
 - Check every field that arrives from sync or a backup file: its kind, its length and the allowed values.
 - Every value put into HTML or SVG goes through `esc()`, ids and numbers included. Never use inline `on…=` handlers or `javascript:` links.
 - The look was set in December 2026: one family of blues, with green and orange only for rises and falls, and gold only in the app icon. Keep its tokens, fonts and layout (`docs/money-ui.md`) unless a new look is asked for.
+- The journey graph is one tone (the `--up` blue) for its line, tint and markers: height says high or low, so colour does not. Dips only get a fainter tint. Theme is Light, Dark or Auto, chosen in Settings and kept by `theme.js` (applied in `<head>` so there is no flash); it is never synced or backed up.
 - Must work well on an iPad (Safari and the home-screen app) and down to a 390 px wide phone, in light and dark mode.
 - External scripts only from cdnjs. Fonts only from Google Fonts.
 - Deploying means pushing to `main` (GitHub Pages).

@@ -217,7 +217,7 @@ function renderLegend(){
   }
   VIEWS[state.view].order.forEach(k => box.append(h('button', {class:'lg', type:'button', 'aria-pressed':String(state.filter === k), title:'Show only ' + TYPES[k].label.toLowerCase() + ' moments', onclick:() => setFilter(k)},
     h('span', {class:'lg-ico'}, icon(TYPES[k].icon, 15)), TYPES[k].label)));
-  box.append(h('span', {class:'lg-br'}), h('span', {class:'lg'}, h('span', {class:'dot-key up'}), 'Blue is a high'), h('span', {class:'lg'}, h('span', {class:'dot-key dn'}), 'Orange is a low'));
+  box.append(h('span', {class:'lg-br'}), h('span', {class:'lg'}, 'Higher on the line is a high point, lower is a tough one.'));
   if (state.events.some(e => inView(e) && isPlanned(e))) box.append(h('span', {class:'lg'}, 'Dashed: planned'));
   if (state.filter) box.append(h('button', {class:'lg clear', type:'button', onclick:() => setFilter(null)}, icon('x', 14), 'Show all'));
   $('keyLbl').textContent = state.filter ? 'Key · ' + TYPES[state.filter].label + ' only' : 'Key';
@@ -282,7 +282,7 @@ function placeLabels(list, pos, obst, W, H, must){
   const placed = [];
   list.forEach(e => {
     const t = e.title.length > 26 ? e.title.slice(0,25) + '…' : e.title;
-    const w = t.length*6.9 + 8, {x, y} = pos[e.id], up = e.score >= 0;
+    const w = t.length*6.4 + 8, {x, y} = pos[e.id], up = e.score >= 0;
     let done = false;
     for (let tier = 0; tier < 4 && !done; tier++) {
       for (const al of ['c','l','r']) {
@@ -355,14 +355,14 @@ function drawChart(evs, o){
 
   let bands = '', grid = '', axis = '';
   for (let i = 0; i < years; i += 2) bands += `<rect class="band" x="${lay.yearX[i]}" y="34" width="${lay.yearX[i+1] - lay.yearX[i]}" height="${H-64}"/>`;
-  [5,2.5,0,-2.5,-5].forEach(s => { grid += `<line class="gl${s===0?' zero':''}" x1="${padL}" x2="${W-padR+16}" y1="${Y(s)}" y2="${Y(s)}"/>`; });
+  [5,0,-5].forEach(s => { grid += `<line class="gl${s===0?' zero':''}" x1="${padL}" x2="${W-padR+16}" y1="${Y(s)}" y2="${Y(s)}"/>`; });
   [[5,'Best','+5'],[0,'Steady','0'],[-5,'Toughest','−5']].forEach(([s,w,n]) => {
     axis += `<text class="ax" x="${padL-12}" y="${Y(s)+4}" text-anchor="end">${w} <tspan>${n}</tspan></text>`;
   });
   for (let i = 0; i <= years; i++) axis += `<text class="ax" x="${lay.yearX[i]}" y="${H-10}" text-anchor="middle">${start+i}</text>`;
   const today = `<line class="today" x1="${xT}" x2="${xT}" y1="34" y2="${H-30}"/><text class="ax" x="${xT}" y="26" text-anchor="middle">Today</text>`;
 
-  const R = both ? 14 : 16, ICO = both ? 16 : 20;
+  const R = both ? 12 : 14, ICO = both ? 14 : 17;
   const obst = Object.keys(pos).map(id => ({id, x1:pos[id].x-22, x2:pos[id].x+22, y1:pos[id].y-22, y2:pos[id].y+22}));
   const dimOf = e => !!filter && e.type !== filter;
   let placed = placeLabels(both ? evs.filter(e => e.id === selId) : evs, pos, obst, W, H);
@@ -952,6 +952,10 @@ function renderSettings(){
   $('stConflicts').hidden = !conflicts.length;
   if (conflicts.length) $('stConflictLine').textContent = plural(conflicts.length, 'overwritten edit is', 'overwritten edits are') + ' kept on this device, in case you want one back.';
 }
+function syncThemeRadios(){
+  const cur = window.AltitudeTheme ? window.AltitudeTheme.get() : 'system';
+  document.querySelectorAll('#stTheme input[name="theme"]').forEach(r => { r.checked = r.value === cur; });
+}
 function openSettings(){
   if (!state.db) return;
   stt.from = document.activeElement; stt.confirmForget = false; stt.confirmReplace = false;
@@ -960,6 +964,7 @@ function openSettings(){
   $('stToken').value = ''; resetRestore();
   state.sync = state.db.sync.status();
   if (window.AltitudeMoneyUI) window.AltitudeMoneyUI.settings($('stMoney'));
+  syncThemeRadios();
   $('settings').hidden = false; syncInert(); renderSettings(); $('stClose').focus();
   clearInterval(stt.timer); stt.timer = setInterval(renderSettings, 15000);
 }
@@ -1205,6 +1210,7 @@ function bind(){
   $('btnSettings').addEventListener('click', openSettings);
   $('syncChip').addEventListener('click', openSettings);
   $('stClose').addEventListener('click', closeSettings);
+  $('stTheme').addEventListener('change', ev => { if (ev.target && ev.target.name === 'theme' && window.AltitudeTheme) window.AltitudeTheme.set(ev.target.value); });
   $('stForm').addEventListener('submit', connectToken);
   $('stSyncNow').addEventListener('click', syncNowClicked);
   $('stForget').addEventListener('click', forgetToken);
