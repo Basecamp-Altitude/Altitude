@@ -217,7 +217,7 @@ function renderLegend(){
   }
   VIEWS[state.view].order.forEach(k => box.append(h('button', {class:'lg', type:'button', 'aria-pressed':String(state.filter === k), title:'Show only ' + TYPES[k].label.toLowerCase() + ' moments', onclick:() => setFilter(k)},
     h('span', {class:'lg-ico'}, icon(TYPES[k].icon, 15)), TYPES[k].label)));
-  box.append(h('span', {class:'lg-br'}), h('span', {class:'lg'}, 'Higher on the line is a high point, lower is a tough one.'));
+  box.append(h('span', {class:'lg-br'}), h('span', {class:'lg'}, 'Higher on the line is a high point, lower is a tough one.'), h('span', {class:'lg'}, 'Tap an icon to see its title and story.'));
   if (state.events.some(e => inView(e) && isPlanned(e))) box.append(h('span', {class:'lg'}, 'Dashed: planned'));
   if (state.filter) box.append(h('button', {class:'lg clear', type:'button', onclick:() => setFilter(null)}, icon('x', 14), 'Show all'));
   $('keyLbl').textContent = state.filter ? 'Key · ' + TYPES[state.filter].label + ' only' : 'Key';
@@ -278,10 +278,16 @@ function layoutAxis(o){
   }
   return r;
 }
-function placeLabels(list, pos, obst, W, H, must){
-  const placed = [];
+function placeLabels(list, pos, obst, W, H, must, max){
+  const placed = [], mx = max || 26;
+  const short = ttl => {   // cut at a word boundary where there is one, so a title never ends half way through a word
+    if (ttl.length <= mx) return ttl;
+    let c = ttl.slice(0, mx - 1); const i = c.lastIndexOf(' ');
+    if (i > mx * 0.6) c = c.slice(0, i);
+    return c.replace(/[\s,.;:\-–—]+$/, '') + '…';
+  };
   list.forEach(e => {
-    const t = e.title.length > 26 ? e.title.slice(0,25) + '…' : e.title;
+    const t = short(e.title);
     const w = t.length*6.4 + 8, {x, y} = pos[e.id], up = e.score >= 0;
     let done = false;
     for (let tier = 0; tier < 4 && !done; tier++) {
@@ -365,10 +371,20 @@ function drawChart(evs, o){
   const R = both ? 12 : 14, ICO = both ? 14 : 17;
   const obst = Object.keys(pos).map(id => ({id, x1:pos[id].x-22, x2:pos[id].x+22, y1:pos[id].y-22, y2:pos[id].y+22}));
   const dimOf = e => !!filter && e.type !== filter;
-  let placed = placeLabels(both ? evs.filter(e => e.id === selId) : evs, pos, obst, W, H);
+  /* Only the key moments are titled (the highest, the lowest, the next planned one and the selected one) so the line stays easy to
+     read; every other icon shows its title on hover (tooltip) or when it is tapped. The shared picture (o.full) titles them all. */
+  const keyIds = new Set();
+  if (!both && !o.full) {
+    let hi = null, lo = null;
+    evs.forEach(e => { if (isPlanned(e)) return; if (!hi || e.score > hi.score) hi = e; if (!lo || e.score < lo.score) lo = e; });
+    [hi, lo, evs.find(isPlanned)].forEach(e => { if (e) keyIds.add(e.id); });
+  }
+  const shown = both ? evs.filter(e => e.id === selId) : (o.full ? evs : evs.filter(e => keyIds.has(e.id) || e.id === selId));
+  const lmax = 26;
+  let placed = placeLabels(shown, pos, obst, W, H, undefined, lmax);
   if (selId && !placed.some(l => l.id === selId)) {   // the selected moment always shows its label
     const selE = evs.find(e => e.id === selId);
-    placed = placeLabels([selE].concat(both ? [] : evs.filter(e => e !== selE)), pos, obst, W, H, selId);
+    placed = placeLabels([selE].concat(both ? [] : shown.filter(e => e !== selE)), pos, obst, W, H, selId, lmax);
   }
   const evById = {}; evs.forEach(e => evById[e.id] = e);
   const leaders = placed.filter(l => l.tier >= 1).map(l => {
@@ -754,7 +770,7 @@ async function copyText(){
    read; all of that happens before the first await, and the element is gone again by then. */
 function pictureSvg(evs){
   const all = sorted(), cw = $('chartScroll').clientWidth || 960;
-  const d = drawChart(evs, {cw, selId:state.selId, filter:state.filter});   // a hidden selected moment is not in evs: no selection is drawn
+  const d = drawChart(evs, {cw, selId:state.selId, filter:state.filter, full:true});   // a hidden selected moment is not in evs: no selection is drawn
   const host = document.createElement('div');
   host.setAttribute('aria-hidden', 'true'); host.inert = true;
   host.style.cssText = 'position:fixed;left:-100000px;top:0;visibility:hidden;pointer-events:none;width:' + cw + 'px';
