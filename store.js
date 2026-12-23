@@ -773,12 +773,24 @@
       Object.keys(S.dirty).forEach(function (p) { if (sameEntry(R[p], S.entries[p])) delete S.dirty[p]; });
       await save();
     }
+    /* Each photo on its own: one that fails stays queued for the next sync, and neither the others nor the text wait for it.
+       Returns the first failure, if any. */
     async function pushUploads(c) {
-      var ids = Object.keys(S.up);
+      var ids = Object.keys(S.up), first = null;
       for (var i = 0; i < ids.length; i++) {
-        var id = ids[i];
+        try { await pushUpload(c, ids[i]); }
+        catch (e) {
+          if (!first) first = e;
+          if (e && (e.status === 401 || e.status === 403 || e.code === 'auth' || e.code === 'offline')) break;   // the rest would fail the same way
+        }
+        if (cfg !== c) break;
+      }
+      return first;
+    }
+    async function pushUpload(c, id) {
+      {
         if (cfg !== c) return;
-        if (!S.up[id]) continue;
+        if (!S.up[id]) return;
         var t = S.entries[RESERVED + '/' + id];
         var blob = t && t.x ? null : await blobGet(id);
         if (blob) {
@@ -815,7 +827,7 @@
     }
     async function syncOnce(c) {
       if (!repoOk) await checkRepo(c);
-      await pushUploads(c);
+      var upErr = await pushUploads(c);
       for (var attempt = 0; ; attempt++) {
         var remote = await fetchData(c);
         if (cfg !== c) return;
@@ -833,6 +845,7 @@
       }
       await pushDeletes(c);
       await queue(async function () { S.lastSyncedAt = env.now(); await save(); });
+      if (upErr) throw upErr;            // the text is synced; the photo is tried again with the next sync
     }
     function classify(e) {
       if (e && e.network) return { state: 'offline', error: null };

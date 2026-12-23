@@ -32,4 +32,20 @@ test.describe('fewer titles on the chart', () => {
     await expect(pin).toContainText('Best +5'); await expect(pin).toContainText('Toughest −5');
     await expect(shown(page).filter({ hasText: 'Moved to a new function' })).toHaveCount(1);   // the selected one shows when it opens
   });
+  test('a long title with an emoji is cut whole, and the shared picture still works', async ({ page }) => {
+    await openApp(page, '#career');
+    const title = 'Celebrated launchdaypartyfun\u{1F389}\u{1F389} with the team';   // the emoji sits across the cut
+    await page.evaluate(t => window.__store.doc('events/emo').set({ track: 'career', date: '2025-06', type: 'win', title: t, score: 4, story: '', reflection: '', lesson: '', people: '' }), title);
+    await page.locator('#chart .mk', { has: page.locator('title', { hasText: 'Celebrated' }) }).click();
+    const shown = await page.locator('#chart text.lbl.sel').textContent();
+    expect(shown.endsWith('\u2026')).toBe(true);
+    expect(shown).toBe('Celebrated launchdaypartyfun\u{1F389}\u2026');           // the whole emoji, never half of one (which shows as a broken character)
+  });
+  test('choosing a moment with the keyboard keeps the keyboard on it', async ({ page }) => {
+    await openApp(page, '#career');
+    const mk = page.locator('#chart .mk', { has: page.locator('title', { hasText: 'Joined as Analyst' }) });
+    await mk.focus(); await page.keyboard.press('Enter');
+    await expect(page.locator('#chart text.lbl.sel')).toHaveText('Joined as Analyst');
+    expect(await page.evaluate(() => document.activeElement.closest('.mk') && document.activeElement.closest('.mk').textContent)).toContain('Joined as Analyst');
+  });
 });

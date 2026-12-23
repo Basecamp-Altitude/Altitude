@@ -107,3 +107,20 @@ test('a photo upload that hits a branch-level 409 is retried and succeeds', asyn
   assert.equal(gh.log.filter(r => r.method === 'PUT' && r.url.includes('/assets/')).length, 2);
   a.store.close();
 });
+
+test('a photo that fails to upload does not hold up the text, the other photos, or the next try', async () => {
+  const gh = fakeGitHub();
+  const a = await device(gh);
+  await a.store.sync.configure({ token: TOKEN });
+  const bad = (await a.store.assets.upload(jpeg(1200, 8))).id, good = (await a.store.assets.upload(jpeg(1300, 9))).id;
+  await a.store.doc('events/x').set({ track: 'career', date: '2020-01', type: 'win', title: 'Text first', score: 1, story: '', reflection: '', lesson: '', people: '' });
+  gh.failNext.push({ method: 'PUT', pathIncludes: 'assets/' + bad, status: 500 });
+  const st = await a.store.sync.syncNow();
+  assert.notEqual(st.state, 'idle');                                     // the failure is still reported
+  assert.ok(gh.json('data.json').docs['events/x'], 'the text reached GitHub');
+  assert.ok(gh.files.has('assets/' + good + '.jpg'), 'the other photo went up');
+  assert.ok(!gh.files.has('assets/' + bad + '.jpg'));
+  assert.equal((await a.store.sync.syncNow()).state, 'idle');
+  assert.ok(gh.files.has('assets/' + bad + '.jpg'), 'tried again and saved');
+  a.store.close();
+});

@@ -112,6 +112,7 @@ button.chip-go:hover{border-color:currentColor}
 .btn.primary:hover{filter:brightness(1.08)}
 .btn.danger{color:var(--down)}
 .btn.small{min-height:40px;padding:0 12px;font-size:14px}
+@media (pointer:coarse){.btn.small{min-height:44px}}   /* a finger needs 44 points */
 .btn[disabled]{opacity:.55;cursor:default}
 .btn.quiet{border-color:transparent;background:transparent;color:var(--up);padding:0 8px;font-weight:600}
 .btn.quiet:hover{background:var(--up-soft);border-color:transparent}

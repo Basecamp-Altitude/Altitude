@@ -296,7 +296,7 @@ function layoutAxis(o){
   return r;
 }
 /* A title on the chart: whole up to 30 characters, else cut at a word. */
-function shortTitle(s){ if (s.length <= 30) return s; const c = s.slice(0, 30), i = c.lastIndexOf(' '); return (i >= 12 ? c.slice(0, i) : c.slice(0, 29)).replace(/[\s,.;:\u2013-]+$/, '') + '\u2026'; }
+function shortTitle(s){ const ch = Array.from(s); if (ch.length <= 30) return s; const c = ch.slice(0, 30).join(''), i = c.lastIndexOf(' '); return (i >= 12 ? c.slice(0, i) : ch.slice(0, 29).join('')).replace(/[\s,.;:\u2013-]+$/, '') + '\u2026'; }
 /* Which moments carry a title on screen: the latest three, and the best and the toughest of the others (among those the filter shows).
    The selected one always does too. Any other shows its title when tapped, or on hover with a mouse. */
 function labelPick(evs, filter){
@@ -468,7 +468,9 @@ function centerOn(id, behavior){
 }
 function select(id, opts){
   state.selId = id; ensureSel();
+  const inChart = $('chart').contains(document.activeElement);
   renderChart(); renderDetail(); renderList();
+  if (inChart) { const m = $('chart').querySelector('.mk[data-id="' + CSS.escape(state.selId) + '"]'); if (m) m.focus({preventScroll:true}); }   // the chart is drawn anew: keep the keyboard on the moment
   if (!opts || opts.center !== false) centerOn(state.selId);
   if (opts && opts.reveal) {
     const d = $('detail'), r = d.getBoundingClientRect();
@@ -584,8 +586,12 @@ async function shrink(file, max){
   const s = Math.min(1, (max || 1600) / Math.max(bmp.width, bmp.height));
   const w = Math.max(1, Math.round(bmp.width*s)), hh = Math.max(1, Math.round(bmp.height*s));
   const c = document.createElement('canvas'); c.width = w; c.height = hh;
-  c.getContext('2d').drawImage(bmp, 0, 0, w, hh);
-  return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('encode')), 'image/jpeg', 0.86));
+  const g = c.getContext('2d');
+  g.fillStyle = '#FFFFFF'; g.fillRect(0, 0, w, hh);          // a JPEG has no transparency: see-through parts become white, not black
+  g.drawImage(bmp, 0, 0, w, hh);
+  if (bmp.close) bmp.close();                                // an iPad has little memory to spare for a big photo
+  try { return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('encode')), 'image/jpeg', 0.86)); }
+  finally { c.width = c.height = 0; }
 }
 function uploadMsg(err){
   const c = err && err.code;
@@ -682,7 +688,7 @@ async function saveEvent(ev){
   ed.busy = false; closeEditor(); state.pendingSel = id; select(id, {reveal:true});
 }
 async function deleteEvent(){
-  if (!ed.id) return;
+  if (!ed.id || ed.busy) return;
   if (!ed.confirmDel) { ed.confirmDel = true; $('edDelete').textContent = 'Tap again to delete'; setTimeout(() => { ed.confirmDel = false; $('edDelete').textContent = 'Delete'; }, 4000); return; }
   ed.busy = true;
   const id = ed.id, raw = rawDocs('events', [id]).get(id);

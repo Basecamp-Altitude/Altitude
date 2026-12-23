@@ -481,3 +481,13 @@ test('promotions: each change of role, with a contract counted as a start', () =
   assert.deepEqual(out, [{ id: 'promo-b', date: '2018-06', type: 'role', title: 'Started as Assistant' }, { id: 'promo-c', date: '2020-03', type: 'promotion', title: 'Promoted to Analyst' }, { id: 'promo-f', date: '2022-03', type: 'promotion', title: 'Promoted to Manager' }]);
   assert.deepEqual(C.promotions({}), []);
 });
+
+test('promotions: a role that only begins like a contract word is a promotion', () => {
+  const s = (id, from, title) => ({ id, from, title, monthly: 1000, note: '' });
+  const out = C.promotions({ salary: [s('a', '2018-01', 'Internal Auditor'), s('b', '2019-03', 'Senior Auditor'), s('c', '2020-01', 'Contractor'), s('d', '2021-03', 'Analyst')] });
+  assert.deepEqual(out.map(x => x.title), ['Promoted to Senior Auditor', 'Promoted to Contractor', 'Started as Analyst']);
+});
+
+test('percent paid only says 100 when all of it is paid', () => {
+  assert.ok(C.property(data({ properties: [prop('p', { price: 100000000 })], payments: [pay('a', { date: '2025-01-10', amount: 99996000 })] }), 'p', '2025-04').pctPaid < 100);
+});

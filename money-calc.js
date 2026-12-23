@@ -362,7 +362,7 @@
     clean(data).data.salary.slice().sort(function (a, b) { return a.from < b.from ? -1 : a.from > b.from ? 1 : 0; }).forEach(function (s) {
       if (!s.title || s.title === role) return;
       if (role) {
-        var start = /^(contract|intern|temp|trainee)/i.test(role);
+        var start = /^(contract(or)?|intern(ship)?|temp(orary)?|trainee)\b/i.test(role);
         out.push({ id: ('promo-' + s.id).slice(0, 80), date: s.from, type: start ? 'role' : 'promotion', title: (start ? 'Started as ' : 'Promoted to ') + s.title });
       }
       role = s.title;
@@ -465,7 +465,7 @@
     }).map(function (e) { return e.p; });
     return {
       price: prop.price, paidCash: s.paidCash, paidCpf: s.paidCpf, paidLoan: s.paidLoan,
-      toPay: Math.max(0, prop.price - paid), pctPaid: prop.price > 0 ? Math.round(paid / prop.price * 10000) / 100 : 0,
+      toPay: Math.max(0, prop.price - paid), pctPaid: prop.price > 0 ? (paid >= prop.price ? 100 : Math.min(99.99, Math.round(paid / prop.price * 10000) / 100)) : 0,
       costs: s.costs, interest: prop.interest.reduce(function (a, e) { return mIdx(e.month) <= endIdx ? a + e.amount : a; }, 0), loanBalance: s.loanBal, worth: s.worth, schedule: schedule, issues: issues
     };
   }

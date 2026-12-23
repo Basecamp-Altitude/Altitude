@@ -205,7 +205,7 @@ function holdingsField(account, start) {
   const rows = [], list = h('div', { class: 'mo-rows' }), f = { input: null };
   const name = () => { addB.textContent = rows.length ? 'Add another holding' : 'Add units held'; addB.setAttribute('aria-label', addB.textContent + ' in ' + account); };
   const addRow = x => {
-    const n = textField('Holding in ' + account, { max: 40, value: x ? x.name : '', placeholder: 'Name' }), u = textField('Units in ' + account, { max: 24, value: x ? x.units : '', placeholder: 'Units' });
+    const k = rows.length + 1, n = textField('Holding ' + k + ' in ' + account, { max: 40, value: x ? x.name : '', placeholder: 'Name' }), u = textField('Units of holding ' + k + ' in ' + account, { max: 24, value: x ? x.units : '', placeholder: 'Units' });
     u.input.setAttribute('inputmode', 'decimal');
     const r = { n, u, el: h('div', { class: 'mo-row mo-hrow' }, n.el, u.el, h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Remove this holding', onclick: () => { rows.splice(rows.indexOf(r), 1); r.el.remove(); name(); addB.focus(); } }, icon('x', 18))) };
     rows.push(r); list.append(r.el); name(); return r;
@@ -255,20 +255,42 @@ const sh = { open: false, from: null, onClose: null, onData: null };
 function openSheet(title, nodes, o) {
   o = o || {};
   const box = $('moSheet').firstElementChild;
-  if (!sh.open || !o.keep) sh.from = document.activeElement;
+  const was = document.activeElement, wasLabel = was && was.getAttribute && was.getAttribute('aria-label'), wasTop = $('moSheet').scrollTop;
+  if (!sh.open || !o.keep) { sh.from = was; sh.fromKey = keyOf(was); }
   sh.onClose = o.onClose || null; sh.onData = o.onData || null;
   box.replaceChildren(h('div', { class: 'sheet-head' }, h('h2', { id: 'moHead', tabindex: '-1' }, title),
     h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: () => closeSheet() }, icon('x', 20))), ...nodes);
   $('moSheet').hidden = false; sh.open = true; H.syncInert();
+  if (o.stay) {          // the same list again (a move, a sync): keep the place and the focus
+    $('moSheet').scrollTop = wasTop;
+    const swap = l => l && (/ up$/.test(l) ? l.replace(/ up$/, ' down') : / down$/.test(l) ? l.replace(/ down$/, ' up') : null);
+    const find = l => l ? [...box.querySelectorAll('[aria-label]')].find(e => e.getAttribute('aria-label') === l && !e.disabled) : null;
+    const t = find(wasLabel) || find(swap(wasLabel));
+    if (t) { t.focus({ preventScroll: true }); return; }
+  }
   $('moSheet').scrollTop = 0;
   $('moHead').focus();   // the dialog is announced, and no keyboard covers it before a field is chosen
+}
+/* Finds a control again after the screen behind a sheet was drawn anew: by id, else by its label without the figures in it. */
+const noFig = l => String(l).replace(/[$\u2212+]?[\d,.]+%?/g, '#');
+function keyOf(el) {
+  if (!el || !el.getAttribute) return null;
+  if (el.id) return { id: el.id };
+  const l = el.getAttribute('aria-label') || (el.tagName === 'BUTTON' ? el.textContent : '');
+  return l ? { label: noFig(l), tag: el.tagName } : null;
+}
+function findAgain(k) {
+  if (!k) return null;
+  if (k.id) return document.getElementById(k.id);
+  return [...document.querySelectorAll('#money ' + k.tag.toLowerCase())].find(e => noFig(e.getAttribute('aria-label') || (k.tag === 'BUTTON' ? e.textContent : '')) === k.label) || null;
 }
 function closeSheet(silent) {
   if (!sh.open) return;
   const cb = sh.onClose; sh.onClose = null; sh.onData = null; sh.open = false;
   $('moSheet').hidden = true; $('moSheet').firstElementChild.replaceChildren(); H.syncInert();
-  const back = sh.from; sh.from = null;
-  if (back && back.focus && document.contains(back)) back.focus();
+  const back = sh.from, key = sh.fromKey; sh.from = null; sh.fromKey = null;
+  const again = back && document.contains(back) ? back : findAgain(key);
+  if (again && again.focus) again.focus();
   else { const t = $('btnMoMonth') || $('tab-money'); if (t && t.focus) t.focus(); }
   if (cb && !silent) cb();
 }
@@ -474,8 +496,10 @@ const secHead = (title, ...right) => h('div', { class: 'mo-chart-head' }, h('h2'
 function chip(d, text, tone) {
   return h('span', { class: 'mo-chip ' + (d > 0 ? 'up' : d < 0 ? 'dn' : 'no') + (tone ? ' ' + tone : '') }, d ? icon(d > 0 ? 'tri-up' : 'tri-down', 12) : null, d ? h('span', { class: 'sr-only' }, d > 0 ? 'Up ' : 'Down ') : null, text);
 }
-const signed = p => (p > 0 ? '+' : p < 0 ? '\u2212' : '') + Math.abs(p).toFixed(1) + '%';
-const pctChip = (p, none) => p == null ? chip(0, none) : p === 0 ? chip(0, 'No change') : chip(p, signed(p));
+const r1 = p => Math.round(p * 10) / 10 + 0;
+const signed = p => { const r = r1(p); return (r > 0 ? '+' : r < 0 ? '\u2212' : '') + Math.abs(r).toFixed(1) + '%'; };
+const pctChip = (p, none) => p == null ? chip(0, none) : r1(p) === 0 ? chip(0, 'No change') : chip(p, signed(p));
+const flat = c => Math.abs(c) < 50;          // under 50 cents shows as $0: that is no change
 function stat(label, value, cls) { return h('div', { class: 'mo-stat' + (cls ? ' ' + cls : '') }, h('span', { class: 'mo-stat-l' }, label), h('span', { class: 'mo-stat-v' }, value)); }
 function headline(kicker, value, ...under) {
   return h('div', { class: 'mo-head' }, h('p', { class: 'mo-kicker' }, kicker), h('p', { class: 'mo-big' }, value), under.length ? h('div', { class: 'mo-change' }, ...under) : null);
@@ -527,7 +551,7 @@ function viewOverview() {
   const gaps = M.hist.filter(r => !r.recorded).length;
   out.append(card(
     headline('Net worth, ' + monthLong(last.month), usd(last.total),
-      ch ? chip(ch.total, ch.total === 0 ? 'No change' : usd(Math.abs(ch.total)) + (pct == null ? '' : ' (' + signed(pct) + ')')) : null, ch ? h('span', { class: 'mo-vs' }, 'compared with ' + monthLabel(base.month)) : null),
+      ch ? chip(flat(ch.total) ? 0 : ch.total, flat(ch.total) ? 'No change' : usd(Math.abs(ch.total)) + (pct == null ? '' : ' (' + signed(pct) + ')')) : null, ch ? h('span', { class: 'mo-vs' }, 'compared with ' + monthLabel(base.month)) : null),
     note ? h('p', { class: 'sec-note' }, note) : null,
     h('div', { class: 'mo-chart-head' }, base ? compareControl(last) : null),
     h('div', { class: 'mo-chart', id: 'moChart' }), h('div', { class: 'mo-readout', id: 'moReadout' }, h('p', { class: 'muted' }, HINT)),
@@ -788,20 +812,24 @@ function openMonthForm(o) {
       accBox.append(fs);
     });
     if (!texts && !dd0) noteF.input.value = existing ? existing.note || '' : '';
+    loadedSig = acctSig();
     updateTotal();
   }
+  let del = null;
   const texts = () => { const t = {}; F.rows.forEach((f, id) => { t[id] = f.input.value; }); return t; };
-  const monthChanged = () => { const m = monthF.read(); if (m && m !== F.month) load(m, null); };
+  const acctSig = () => openAccountsIn(F.month).map(a => a.id + '|' + a.name + '|' + a.group).join('/');
+  let loadedSig = '';
+  const monthChanged = () => { const m = monthF.read(); if (m && m !== F.month) { load(m, null); if (del) del.hidden = F.month !== o.month; } };
   monthF.sel.addEventListener('change', monthChanged);
   monthF.yr.addEventListener('input', () => { if (/^\d{4}$/.test(monthF.yr.value.trim())) monthChanged(); });
   load(monthF.read() || curMonth(), null);
 
-  const del = h('button', { type: 'button', class: 'btn danger' }, 'Delete');
+  del = h('button', { type: 'button', class: 'btn danger' }, 'Delete ' + (o.month ? monthLabel(o.month) : ''));
   const saveB = saveBtn('Save');
-  const exists = () => M.data.months.some(m => m.id === F.month);
   del.addEventListener('click', async () => {
-    if (!exists()) return;
-    const m = F.month; closeSheet(); await removeRecord('months', m, 'Month deleted.').catch(() => {});
+    const m = o.month;                                    // the month this form was opened for, never the one now in the picker
+    if (!m || !M.data.months.some(x => x.id === m)) return;
+    closeSheet(); await removeRecord('months', m, 'Month deleted.').catch(() => {});
   });
   const manage = btn('Add or change accounts', () => {
     const snap = { month: F.month, vals: texts(), holds: holds(), note: noteF.input.value, asOf: F.asOf.input.value };
@@ -826,7 +854,11 @@ function openMonthForm(o) {
       closeSheet(); return true;
     });
   });
-  openSheet('Update balances', [form], { keep: !!o.keep, onData: () => { if (!sh.open) return; const t = texts(), u = holds(), day = F.asOf.input.value; load(F.month, t, u); F.asOf.input.value = day; } });
+  openSheet('Update balances', [form], { keep: !!o.keep, onData: () => {
+    if (!sh.open) return;
+    if (acctSig() === loadedSig) { updateTotal(); return; }
+    const t = texts(), u = holds(), day = F.asOf.input.value; load(F.month, t, u); F.asOf.input.value = day;
+  } });
 }
 
 /* ---------- accounts ---------- */
@@ -845,7 +877,7 @@ function openAccountsList(o) {
   });
   if (!all.length) nodes.push(h('p', { class: 'muted' }, 'No accounts yet. Add the places where you keep money, such as a bank account or an investment account.'));
   nodes.push(actions(sp(), h('button', { type: 'button', class: 'btn', onclick: () => closeSheet() }, 'Done'), btn('Add an account', () => openAccountForm(null, { back: () => openAccountsList(o), keep: true }), 'primary')));
-  openSheet('Accounts', nodes, { keep: !!o.keep, onClose: o.back, onData: () => { if (sh.open) openAccountsList(Object.assign({}, o, { keep: true })); } });
+  openSheet('Accounts', nodes, { keep: !!o.keep, stay: !!o.stay, onClose: o.back, onData: () => { if (sh.open) openAccountsList(Object.assign({}, o, { keep: true, stay: true })); } });
 }
 async function moveAccount(list, i, dir, o) {
   const j = i + dir; if (j < 0 || j >= list.length) return;
@@ -1025,6 +1057,8 @@ function openSalaryForm(id) {
   const form = formEl([grid(fromF.el, amtF.el), titleF.el, noteF.el, st.el, actions(s ? del : null, sp(), cancelBtn(), saveB)], async () => {
     const from = fromF.read(), amt = amtF.read();
     if (from == null || amt == null) return;
+    const other = M.data.salary.find(x => x.from === from && x.id !== id);
+    if (other) { setErr(fromF, 'You already have pay from ' + monthLabel(from) + (other.title ? ' (' + other.title + ')' : '') + '. Edit that one, or choose another month.'); fromF.sel.focus(); return; }
     await guarded(st, [saveB], async () => { await savePath('salary', id || newId('s'), { from, title: titleF.read() || '', monthly: amt.cents, note: noteF.read() || '' }); closeSheet(); return true; });
   });
   openSheet(s ? 'Edit pay' : M.data.salary.length ? 'Add raise' : 'Add pay', [form]);
@@ -1039,7 +1073,7 @@ function openRaiseMonths() {
   const jan = rows.filter(r => r.m.sel.value === '1');
   const move = jan.length ? btn('Move all January raises to March', () => {
     jan.forEach(r => { if (r.m.sel.value === '1') { r.m.sel.value = '3'; setErr(r.m, ''); } });
-    info.textContent = plural(jan.length, 'raise', 'raises') + ' moved to March. Save to keep the change.'; move.hidden = true;
+    info.textContent = plural(jan.length, 'raise', 'raises') + ' moved to March. Save to keep the change.'; saveB.focus(); move.hidden = true;
   }, 'small mo-left') : null;
   const form = formEl([h('p', { class: 'sec-note' }, 'Set the month each raise started. Pay for the year is worked out from these months.'), move, info,
     h('div', { class: 'mo-mrows' }, rows.map(r => r.el)), st.el, actions(sp(), cancelBtn(), saveB)], async () => {
@@ -1329,8 +1363,9 @@ function init(host) {
   document.addEventListener('visibilitychange', async () => {
     if (document.visibilityState === 'hidden') { touchActive(true); return; }
     await autoLock(); touchActive(true);
+    if (M.data && M.now !== curMonth() && !sh.open) { refreshData(); render(H.state.money); }   // a new month began while away
   });
-  setInterval(() => { if (document.visibilityState === 'visible') autoLock(); }, 60000);
+  setInterval(() => { if (document.visibilityState !== 'visible') return; autoLock(); if (M.data && M.now !== curMonth() && !sh.open) { refreshData(); render(H.state.money); } }, 60000);
   document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && sh.open) { ev.preventDefault(); closeSheet(); } });
   let rt; window.addEventListener('resize', () => {
     clearTimeout(rt); rt = setTimeout(() => { const b = $('moChart'); if (H.state.money && b && Math.abs(b.clientWidth - M.drawn) > 2) drawCharts(); }, 150);

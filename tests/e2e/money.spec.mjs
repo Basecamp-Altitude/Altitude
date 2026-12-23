@@ -879,4 +879,51 @@ test.describe('safety over the years', () => {
     await sheet(page).locator('input[type=file]').setInputFiles({ name: 'f.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) });
     await expect(sheet(page).getByText('Everything in this file is already here.')).toBeVisible();
   });
+
+  const editMonth = (page, k) => page.getByRole('button', { name: 'Edit ' + new Date(monthAgo(k) + '-01').toLocaleString('en', { month: 'short' }) + ' ' + monthAgo(k).slice(0, 4) });
+  test('Delete removes the month the form was opened for, and goes away once another month is picked', async ({ page }) => {
+    await openMoneyWithData(page);
+    await page.getByRole('button', { name: 'Show all 6' }).click();
+    await editMonth(page, 2).click();
+    await expect(sheet(page).getByRole('button', { name: /^Delete / })).toBeVisible();
+    const mf = sheet(page).locator('select').first(), was = await mf.inputValue();
+    await mf.selectOption(String(+was === 1 ? 2 : +was - 1));
+    await expect(sheet(page).getByRole('button', { name: /^Delete / })).toBeHidden();
+    await mf.selectOption(was);
+    await expect(sheet(page).getByRole('button', { name: /^Delete / })).toBeVisible();
+    await sheet(page).getByRole('button', { name: /^Delete / }).click();
+    const left = await page.evaluate(() => window.__money.list('months').map(m => m.id));
+    expect(left).not.toContain(monthAgo(2)); expect(left).toHaveLength(5);
+  });
+
+  test('new data arriving while a balance is typed keeps the field in focus', async ({ page }) => {
+    await openMoneyWithData(page);
+    await page.getByRole('button', { name: 'Update balances' }).first().click();
+    const f = sheet(page).getByLabel('Everyday'); await f.fill('5,000'); await f.focus();
+    const id = await f.getAttribute('id');
+    await page.evaluate(() => window.__money.set('bonuses/zz', { paidOn: '2024-03', amount: 100000, kind: 'cash', note: '' }));
+    await page.waitForTimeout(200);
+    expect(await page.evaluate(() => document.activeElement && document.activeElement.id)).toBe(id);
+    await expect(f).toHaveValue('5,000');
+  });
+
+  test('a raise for a month that already has one is refused with a clear message', async ({ page }) => {
+    await openMoneyWithData(page);
+    await page.getByRole('tab', { name: 'Salary' }).click();
+    await page.getByRole('button', { name: 'Add raise' }).click();
+    await sheet(page).getByLabel('Monthly base pay').fill('9,000');
+    const mf = sheet(page).locator('select').first(); await mf.selectOption('7');
+    await sheet(page).locator('input[inputmode=numeric]').first().fill('2024');
+    await sheet(page).getByRole('button', { name: 'Save' }).click();
+    await expect(sheet(page)).toContainText('You already have pay from Jul 2024 (Senior analyst).');
+    expect(await page.evaluate(() => window.__money.list('salary').length)).toBe(2);
+  });
+
+  test('after saving, the keyboard is back on the button that opened the form', async ({ page }) => {
+    await openMoneyWithData(page);
+    await page.getByRole('button', { name: 'Show all 6' }).click();
+    const b = editMonth(page, 3); await b.focus(); await page.keyboard.press('Enter');
+    await sheet(page).getByRole('button', { name: 'Save' }).click(); await expect(sheet(page)).toBeHidden();
+    await expect(editMonth(page, 3)).toBeFocused();
+  });
 });

@@ -321,6 +321,12 @@
     if (!(whole > 0) || !(part > 0)) return 0;
     return part / whole * 100;
   }
+  /* Whole percentages that add up to exactly 100: the largest remainders get the spare points. */
+  function to100(ps) {
+    var fl = ps.map(Math.floor), left = 100 - fl.reduce(function (a, b) { return a + b; }, 0);
+    ps.map(function (p, i) { return [p - fl[i], i]; }).sort(function (a, b) { return b[0] - a[0] || a[1] - b[1]; }).slice(0, Math.max(0, left)).forEach(function (x) { fl[x[1]]++; });
+    return fl;
+  }
   function pctText(p) { return p > 0 && p < 1 ? '<1%' : Math.round(p) + '%'; }
   function pctText2(p) { return p > 0 && p < 0.01 ? '<0.01%' : p.toFixed(2) + '%'; }   // the home: small parts of a big price matter
 
@@ -349,9 +355,10 @@
     var some = parts.filter(function (p) { return p.v !== 0; });
     if (!some.length) some = parts.slice(0, 1);
     var sum = some.reduce(function (s, p) { return s + p.v; }, 0), ok = sum > 0 && some.every(function (p) { return p.v >= 0; });
-    return '<ul class="mc-mix">' + some.map(function (p) {
+    var whole = ok ? to100(some.map(function (p) { return pct(p.v, sum); })) : [];
+    return '<ul class="mc-mix">' + some.map(function (p, i) {
       return '<li><span class="mc-lg-name">' + esc(p.label) + '</span><span class="mc-lg-val">' + esc(money(p.v)) + '</span>' +
-        (ok ? '<span class="mc-lg-pct">' + esc(pctText(pct(p.v, sum))) + '</span><svg class="mc-mix-bar" width="100%" height="8" aria-hidden="true"><rect class="mc-mix-t" width="100%" height="8" rx="4"/><rect class="mc-mix-v" width="' + N(Math.max(1, p.v / sum * 100)) + '%" height="8" rx="4"/></svg>' : '') + '</li>';
+        (ok ? '<span class="mc-lg-pct">' + esc(p.v > 0 && whole[i] === 0 ? '<1%' : whole[i] + '%') + '</span><svg class="mc-mix-bar" width="100%" height="8" aria-hidden="true"><rect class="mc-mix-t" width="100%" height="8" rx="4"/><rect class="mc-mix-v" width="' + N(Math.max(1, p.v / sum * 100)) + '%" height="8" rx="4"/></svg>' : '') + '</li>';
     }).join('') + '</ul>';
   }
 

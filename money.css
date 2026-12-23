@@ -213,6 +213,7 @@ fieldset.field legend{font-size:13px;font-weight:600;padding:0 0 6px}
 .mo-holds .btn{margin-left:-10px;align-self:flex-start}
 .mo-row.mo-hrow{grid-template-columns:minmax(0,1fr) 124px 40px;gap:0 8px}
 #moSheet .mo-hrow input{padding:8px 11px;min-height:40px}
+@media (pointer:coarse){.mo-seg span{min-height:44px} #moSheet .mo-hrow input{min-height:44px} .mo-row .icon-btn{width:44px}}
 .mo-hrow .field:nth-child(2) input{text-align:right}
 /* a raise and its month on one line */
 .mo-mrows{display:flex;flex-direction:column}
