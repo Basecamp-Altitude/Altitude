@@ -180,8 +180,9 @@ function renderHead(){
   if (real.length) {
     let hi = real[0], lo = real[0];
     real.forEach(e => { if (e.score > hi.score) hi = e; if (e.score < lo.score) lo = e; });
-    if (hi.score > 0) box.append(chip('up', 'trendup', 'High point ' + fmtDate(hi.date)));
-    if (lo.score < 0) box.append(chip('dn', 'trenddown', 'Low point ' + fmtDate(lo.date)));
+    const go = (cls, ic, word, e) => h('button', {class:'chip chip-go ' + cls, type:'button', 'aria-label':word + ', ' + e.title + ', ' + fmtDate(e.date) + '. Show it on the chart', onclick:() => select(e.id, {reveal:true})}, icon(ic, 16), word + ' ' + fmtDate(e.date));
+    if (hi.score > 0) box.append(go('up', 'trendup', 'High point', hi));
+    if (lo.score < 0) box.append(go('dn', 'trenddown', 'Low point', lo));
   }
 }
 let confirmClear = false, examplesMsg = '';
@@ -278,10 +279,23 @@ function layoutAxis(o){
   }
   return r;
 }
+/* A title on the chart: whole up to 30 characters, else cut at a word. */
+function shortTitle(s){ if (s.length <= 30) return s; const c = s.slice(0, 30), i = c.lastIndexOf(' '); return (i >= 12 ? c.slice(0, i) : c.slice(0, 29)).replace(/[\s,.;:\u2013-]+$/, '') + '\u2026'; }
+/* Which moments carry a title on screen: the latest three, and the best and the toughest of the others (among those the filter shows).
+   The selected one always does too. Any other shows its title when tapped, or on hover with a mouse. */
+function labelPick(evs, filter){
+  const base = filter ? evs.filter(e => e.type === filter) : evs, keep = new Set(base.slice(-3)), real = base.filter(e => !isPlanned(e) && !keep.has(e));
+  if (real.length) {
+    let hi = real[0], lo = real[0];
+    real.forEach(e => { if (e.score > hi.score) hi = e; if (e.score < lo.score) lo = e; });
+    if (hi.score > 0) keep.add(hi); if (lo.score < 0) keep.add(lo);
+  }
+  return evs.filter(e => keep.has(e));
+}
 function placeLabels(list, pos, obst, W, H, must){
   const placed = [];
   list.forEach(e => {
-    const t = e.title.length > 26 ? e.title.slice(0,25) + '…' : e.title;
+    const t = shortTitle(e.title);
     const w = t.length*6.9 + 8, {x, y} = pos[e.id], up = e.score >= 0;
     let done = false;
     for (let tier = 0; tier < 4 && !done; tier++) {
@@ -356,8 +370,9 @@ function drawChart(evs, o){
   let bands = '', grid = '', axis = '';
   for (let i = 0; i < years; i += 2) bands += `<rect class="band" x="${lay.yearX[i]}" y="34" width="${lay.yearX[i+1] - lay.yearX[i]}" height="${H-64}"/>`;
   [5,2.5,0,-2.5,-5].forEach(s => { grid += `<line class="gl${s===0?' zero':''}" x1="${padL}" x2="${W-padR+16}" y1="${Y(s)}" y2="${Y(s)}"/>`; });
+  const scale = [];
   [[5,'Best','+5'],[0,'Steady','0'],[-5,'Toughest','−5']].forEach(([s,w,n]) => {
-    axis += `<text class="ax" x="${padL-12}" y="${Y(s)+4}" text-anchor="end">${w} <tspan>${n}</tspan></text>`;
+    axis += `<text class="ax ax-y" x="${padL-12}" y="${Y(s)+4}" text-anchor="end">${w} <tspan>${n}</tspan></text>`; scale.push([w, n, Y(s)]);
   });
   for (let i = 0; i <= years; i++) axis += `<text class="ax" x="${lay.yearX[i]}" y="${H-10}" text-anchor="middle">${start+i}</text>`;
   const today = `<line class="today" x1="${xT}" x2="${xT}" y1="34" y2="${H-30}"/><text class="ax" x="${xT}" y="26" text-anchor="middle">Today</text>`;
@@ -365,10 +380,11 @@ function drawChart(evs, o){
   const R = both ? 14 : 16, ICO = both ? 16 : 20;
   const obst = Object.keys(pos).map(id => ({id, x1:pos[id].x-22, x2:pos[id].x+22, y1:pos[id].y-22, y2:pos[id].y+22}));
   const dimOf = e => !!filter && e.type !== filter;
-  let placed = placeLabels(both ? evs.filter(e => e.id === selId) : evs, pos, obst, W, H);
+  const named = both ? evs.filter(e => e.id === selId) : o.allLabels ? evs : labelPick(evs, filter);
+  let placed = placeLabels(named, pos, obst, W, H);
   if (selId && !placed.some(l => l.id === selId)) {   // the selected moment always shows its label
     const selE = evs.find(e => e.id === selId);
-    placed = placeLabels([selE].concat(both ? [] : evs.filter(e => e !== selE)), pos, obst, W, H, selId);
+    placed = placeLabels([selE].concat(named.filter(e => e !== selE)), pos, obst, W, H, selId);
   }
   const evById = {}; evs.forEach(e => evById[e.id] = e);
   const leaders = placed.filter(l => l.tier >= 1).map(l => {
@@ -388,7 +404,7 @@ function drawChart(evs, o){
   }).join('');
 
   const svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-label="${VIEWS[state.view].chart}. Each icon is a moment. Activate one to read its story."><defs><clipPath id="clUp"><rect x="0" y="0" width="${W}" height="${y0}"/></clipPath><clipPath id="clDn"><rect x="0" y="${y0}" width="${W}" height="${H-y0}"/></clipPath></defs>${bands}${grid}${axis}${areaSvg}${today}${guide}${extSvg}${curveSvg}${leaders}${lbls}${mk}</svg>`;
-  return {svg, W, H, xmap};
+  return {svg, W, H, xmap, scale, padL, lbls:placed.map(l => ({id:l.id, x1:l.r.x1, x2:l.r.x2, y1:l.r.y1, y2:l.r.y2}))};
 }
 function renderChart(){
   const el = $('chart'), evs = sorted(), hint = $('chartHint');
@@ -398,14 +414,41 @@ function renderChart(){
   if (!evs.length) { el.replaceChildren(emptyChart()); return; }
   const cw = $('chartScroll').clientWidth || 960;
   const d = drawChart(evs, {cw, selId:state.selId, filter:state.filter});
-  state.xmap = d.xmap;
+  state.xmap = d.xmap; state.lbls = d.lbls; state.padL = d.padL;
   el.innerHTML = d.svg;
   hint.hidden = !(d.W > cw + 4);
+  const pin = $('chartPin'), sc0 = $('chartScroll'); pin.style.top = sc0.offsetTop + 'px'; pin.style.left = sc0.offsetLeft + 'px';
+  pin.replaceChildren(...d.scale.map(([w, n, y]) => { const s = h('span', {class:'pin-l'}, w + ' ', h('b', null, n)); s.style.top = (y - 9) + 'px'; return s; }));
+  chartEdges();
 }
+/* The scale stays in view once its own labels scroll away, and the edges fade where there is more to see. */
+function chartEdges(){
+  const sc = $('chartScroll'), max = sc.scrollWidth - sc.clientWidth, l = sc.scrollLeft;
+  sc.classList.toggle('fl', l > 2); sc.classList.toggle('fr', l < max - 2);
+  const pin = $('chartPin'), on = max > 4 && l > (state.padL || 92) - 30;
+  pin.classList.toggle('on', on);
+  /* a title shows only when it is whole in view and clear of the pinned scale: never half cut */
+  const pins = on ? [...pin.children].map(p => ({x2:p.offsetWidth + 4, y1:p.offsetTop - 2, y2:p.offsetTop + p.offsetHeight + 2})) : [], lb = state.lbls || [];
+  document.querySelectorAll('#chart text.lbl').forEach((t, i) => {
+    const b = lb[i]; if (!b) return;
+    t.classList.toggle('off', b.x1 < l + 1 || b.x2 > l + sc.clientWidth - 1 || pins.some(p => b.x1 - l < p.x2 && b.y2 > p.y1 && b.y1 < p.y2));
+  });
+}
+/* Centres a moment. Of the nearby positions that keep it and its own title whole, takes the one that cuts the fewest
+   other titles at the edges, then the one closest to the centre. */
 function centerOn(id, behavior){
   const sc = $('chartScroll'), x = state.xmap[id];
   if (x == null) return;
-  sc.scrollTo({left:Math.max(0, x - sc.clientWidth/2), behavior: behavior || (reduce() ? 'auto' : 'smooth')});
+  const cw = sc.clientWidth, max = Math.max(0, sc.scrollWidth - cw), fit = v => Math.min(max, Math.max(0, Math.round(v)));
+  const lb = state.lbls || [], own = lb.find(b => b.id === id), L0 = fit(x - cw/2);
+  const edge = (L, b) => [L + 2, L + cw - 2].some(e => b.x1 < e && b.x2 > e);
+  const ok = L => x >= L + 30 && x <= L + cw - 30 && (!own || (own.x1 >= L && own.x2 <= L + cw));
+  const tries = new Set([L0]);
+  lb.forEach(b => [b.x1 - 8, b.x2 + 8 - cw, b.x2 + 4, b.x1 - 4 - cw].forEach(v => tries.add(fit(v))));
+  if (own) { tries.add(fit(own.x1 - 8)); tries.add(fit(own.x2 + 8 - cw)); }
+  let L = L0, best = Infinity;
+  tries.forEach(v => { if (!ok(v)) return; const s = lb.filter(b => edge(v, b)).length * 10000 + Math.abs(v - L0); if (s < best) { best = s; L = v; } });
+  sc.scrollTo({left:L, behavior: behavior || (reduce() ? 'auto' : 'smooth')});
 }
 function select(id, opts){
   state.selId = id; ensureSel();
@@ -750,11 +793,11 @@ async function copyText(){
   setStatus('shStatus', ok ? 'Copied. Paste it into an email or a note.' : 'Select the text below and copy it.', ok);
 }
 /* The picture is drawn from shareable() only, never from the chart on screen, so a hidden moment cannot show through the curve,
-   the axis range, the year widths or a HiPo band. The drawing sits in a temporary off-screen element only so styles can be
+   the axis range or the year widths. The drawing sits in a temporary off-screen element only so styles can be
    read; all of that happens before the first await, and the element is gone again by then. */
 function pictureSvg(evs){
-  const all = sorted(), cw = $('chartScroll').clientWidth || 960;
-  const d = drawChart(evs, {cw, selId:state.selId, filter:state.filter});   // a hidden selected moment is not in evs: no selection is drawn
+  const cw = $('chartScroll').clientWidth || 960;
+  const d = drawChart(evs, {cw, selId:state.selId, filter:state.filter, allLabels:true});   // a picture cannot be tapped: every title shows   // a hidden selected moment is not in evs: no selection is drawn
   const host = document.createElement('div');
   host.setAttribute('aria-hidden', 'true'); host.inert = true;
   host.style.cssText = 'position:fixed;left:-100000px;top:0;visibility:hidden;pointer-events:none;width:' + cw + 'px';
@@ -1192,6 +1235,7 @@ function bindUndo(){
 
 /* ---------- start ---------- */
 function bind(){
+  $('chartScroll').addEventListener('scroll', chartEdges, {passive:true});
   const chart = $('chart');
   chart.addEventListener('click', ev => { const g = ev.target.closest && ev.target.closest('.mk'); if (g) select(g.getAttribute('data-id'), {reveal:true}); });
   chart.addEventListener('keydown', ev => { if (ev.key !== 'Enter' && ev.key !== ' ') return; const g = ev.target.closest && ev.target.closest('.mk'); if (g) { ev.preventDefault(); select(g.getAttribute('data-id'), {reveal:true}); } });

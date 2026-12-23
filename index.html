@@ -21,7 +21,7 @@
 /* Layout concept: one wide lifeline chart is the centrepiece. Each icon is a moment; tapping it opens its story and photos below. A plain list and a photo album sit underneath for phones and for sharing. */
 :root{
   --bg:#F6F7F9; --surface:#FFFFFF; --ink:#14202B; --muted:#5B6776;
-  --line:#E3E8EE; --line-strong:#C3CCD7; --band:#EFF2F6;
+  --line:#E3E8EE; --line-strong:#C3CCD7; --band:#F4F6F9;
   --up:#1D4ED8; --up-soft:#E8EFFE; --down:#B93C0B; --down-soft:#FBE3D8;
   --flat:#475569; --flat-soft:#E8ECF1; --mk-ink:#FFFFFF; --on-accent:#FFFFFF; --focus:#1D4ED8; --c-career:#1D4ED8; --c-life:#0E8A6B;
   --seg:#E9EDF3; --seg-on:#FFFFFF; --good:#0B7A55; --good-soft:#E2F5EC;
@@ -33,7 +33,7 @@
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
     --bg:#0E141B; --surface:#151D26; --ink:#E8EDF3; --muted:#9AA7B6;
-    --line:#243040; --line-strong:#3A4A5F; --band:#111922;
+    --line:#243040; --line-strong:#3A4A5F; --band:#131B24;
     --up:#7AA2FF; --up-soft:#1A2744; --down:#FF8A5C; --down-soft:#3A2116;
     --flat:#94A3B8; --flat-soft:#1E2833; --mk-ink:#0E141B; --on-accent:#0E141B; --focus:#9DBBFF; --c-career:#7AA2FF; --c-life:#4FD1A5; --seg:#1B2531; --seg-on:#2C3A4B; --good:#4FD1A5; --good-soft:#12302A;
     --shadow:none;
@@ -42,7 +42,7 @@
 }
 :root[data-theme="dark"]{
   --bg:#0E141B; --surface:#151D26; --ink:#E8EDF3; --muted:#9AA7B6;
-  --line:#243040; --line-strong:#3A4A5F; --band:#111922;
+  --line:#243040; --line-strong:#3A4A5F; --band:#131B24;
   --up:#7AA2FF; --up-soft:#1A2744; --down:#FF8A5C; --down-soft:#3A2116;
   --flat:#94A3B8; --flat-soft:#1E2833; --mk-ink:#0E141B; --on-accent:#0E141B; --focus:#9DBBFF; --c-career:#7AA2FF; --c-life:#4FD1A5; --seg:#1B2531; --seg-on:#2C3A4B; --good:#4FD1A5; --good-soft:#12302A;
   --shadow:none;
@@ -102,6 +102,8 @@ h1{font:700 clamp(30px,5vw,42px)/1.1 var(--font-display);letter-spacing:-.01em;t
 .chip svg{color:var(--muted)}
 .chip.up{color:var(--up)} .chip.up svg{color:var(--up)}
 .chip.dn{color:var(--down)} .chip.dn svg{color:var(--down)}
+button.chip-go{font:inherit;font-size:13px;cursor:pointer;min-height:32px}
+button.chip-go:hover{border-color:currentColor}
 
 /* buttons */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line-strong);background:var(--surface);cursor:pointer;font-weight:500;line-height:1.2}
@@ -140,9 +142,19 @@ button.lg.clear{padding:3px 12px;border:1px solid var(--line-strong);color:var(-
 
 /* chart */
 .card{background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow)}
-.chart-card{overflow:hidden}
+.chart-card{overflow:hidden;position:relative}
 .chart-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
 .chart-scroll svg{display:block}
+/* more to see: the edge fades */
+.chart-scroll.fl{-webkit-mask-image:linear-gradient(90deg,transparent,#000 28px);mask-image:linear-gradient(90deg,transparent,#000 28px)}
+.chart-scroll.fr{-webkit-mask-image:linear-gradient(270deg,transparent,#000 28px);mask-image:linear-gradient(270deg,transparent,#000 28px)}
+.chart-scroll.fl.fr{-webkit-mask-image:linear-gradient(90deg,transparent,#000 28px,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,transparent,#000 28px,#000 calc(100% - 28px),transparent)}
+/* the scale, pinned to the left once its own labels have scrolled away */
+.chart-pin{position:absolute;left:0;top:0;pointer-events:none;opacity:0;transition:opacity .15s}
+.chart-pin.on{opacity:1}
+.pin-l{position:absolute;left:0;white-space:nowrap;font:11px var(--font-mono);color:var(--muted);background:var(--surface);padding:2px 6px 2px 8px;border-radius:0 6px 6px 0;box-shadow:1px 0 0 var(--line)}
+.pin-l b{font-weight:400;color:var(--ink)}
+@media (prefers-reduced-motion:reduce){.chart-pin{transition:none}}
 .hint{font-size:13px;color:var(--muted);margin-top:8px}
 .empty{padding:48px 24px;text-align:center;color:var(--muted);max-width:52ch;margin:0 auto}
 .empty strong{color:var(--ink)}
@@ -178,11 +190,13 @@ button.lg.clear{padding:3px 12px;border:1px solid var(--line-strong);color:var(-
 .mk.plan.bc .dot{stroke:var(--c-career)} .mk.plan.bl .dot{stroke:var(--c-life)}
 .mk.plan .ico{color:var(--ink)}
 .mk.dim,.lbl.dim{opacity:.2}
-.mk .halo{fill:none;stroke:var(--ink);stroke-width:2}
+.mk .halo{fill:none;stroke:var(--focus);stroke-width:1.5}
 .mk:hover .ring{stroke:var(--line-strong)}
 .mk:focus-visible .ring{stroke:var(--focus);stroke-width:4}
 .lbl{font:500 13px var(--font-body);fill:var(--ink);paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round;pointer-events:none}
 .lbl.sel{font-weight:700}
+.lbl{transition:opacity .15s} .lbl.off{opacity:0}
+@media (prefers-reduced-motion:reduce){.lbl{transition:none}}
 
 /* detail */
 .detail{padding:24px;display:flex;flex-direction:column;gap:20px}
@@ -410,6 +424,7 @@ input[type=file]{font-size:14px}
     <details class="key" id="keyBox" open><summary><span id="keyLbl">Key</span></summary><div class="legend" id="legend"></div></details>
     <div class="card chart-card">
       <div class="chart-scroll" id="chartScroll"><div id="chart"></div></div>
+      <div class="chart-pin" id="chartPin" aria-hidden="true"></div>
     </div>
     <p class="hint" id="chartHint" hidden>Scroll the chart sideways to see more years.</p>
   </section>
