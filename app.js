@@ -378,6 +378,8 @@ function emptyChart(){
 }
 /* Draws the chart from the moments it is given and nothing else (no DOM, no state is changed): the curve, the axis range, the
    year widths and the labels all come from evs. */
+/* On screen each year is at least this wide, scrolling sideways (the owner's choice, Dec 2026). A shared picture keeps the whole journey in one width. */
+const YEAR_PX = 180;
 function drawChart(evs, o){
   const {cw, filter} = o, both = state.view === 'both';
   const selId = o.selId && evs.some(e => e.id === o.selId) ? o.selId : null;
@@ -390,7 +392,7 @@ function drawChart(evs, o){
 
   const groups = both ? [evs.filter(e => e.track === 'career'), evs.filter(e => e.track === 'life')].filter(g => g.length) : [evs];
   const gap = both ? 26 : 42, pos = {};
-  const lay = layoutAxis({groups:groups.map(g => g.map(e => ({id:e.id, t:tOf(e.date), planned:isPlanned(e)}))), start, end, now:nowT, gap, cw, padL, padR});
+  const lay = layoutAxis({groups:groups.map(g => g.map(e => ({id:e.id, t:tOf(e.date), planned:isPlanned(e)}))), start, end, now:nowT, gap, cw, padL, padR, minPpy:o.minPpy});
   const W = lay.W, xT = lay.nowX;
   const xmap = {};
   evs.forEach(e => { pos[e.id] = {x:lay.x[e.id], y:Y(e.score)}; xmap[e.id] = lay.x[e.id]; });
@@ -457,7 +459,7 @@ function renderChart(){
   if (state.error) { el.replaceChildren(h('div', {class:'empty'}, h('strong', null, 'The journey could not be loaded.'), ' Reload the page to try again.')); return; }
   if (!evs.length) { el.replaceChildren(emptyChart()); return; }
   const cw = $('chartScroll').clientWidth || 960;
-  const d = drawChart(evs, {cw, selId:state.selId, filter:state.filter});
+  const d = drawChart(evs, {cw, selId:state.selId, filter:state.filter, minPpy:YEAR_PX});
   state.xmap = d.xmap; state.lbls = d.lbls; state.padL = d.padL;
   el.innerHTML = d.svg;
   hint.hidden = !(d.W > cw + 4);

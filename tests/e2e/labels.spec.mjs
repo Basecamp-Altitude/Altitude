@@ -22,6 +22,7 @@ test.describe('fewer titles on the chart', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openApp(page, '#career');
     const sc = page.locator('#chartScroll'), pin = page.locator('#chartPin');
+    await expect(shown(page).filter({ hasText: 'Moved to a new function' })).toHaveCount(1);   // the selected one shows when it opens
     const cut = () => page.evaluate(() => { const r = document.getElementById('chartScroll').getBoundingClientRect(); return [...document.querySelectorAll('#chart text.lbl:not(.off)')].map(t => t.getBoundingClientRect()).filter(b => b.left < r.left || b.right > r.right).length; });
     for (const x of [0, 150, 300, 450, 600, 900, 99999]) {
       await sc.evaluate((s, v) => { s.scrollLeft = v; }, x); await page.waitForTimeout(60);
@@ -30,7 +31,6 @@ test.describe('fewer titles on the chart', () => {
       await expect(pin).toHaveClass(l > 62 ? /\bon\b/ : /^chart-pin$/);
     }
     await expect(pin).toContainText('Best +5'); await expect(pin).toContainText('Toughest −5');
-    await expect(shown(page).filter({ hasText: 'Moved to a new function' })).toHaveCount(1);   // the selected one shows when it opens
   });
   test('a long title with an emoji is cut whole, and the shared picture still works', async ({ page }) => {
     await openApp(page, '#career');
@@ -48,4 +48,13 @@ test.describe('fewer titles on the chart', () => {
     await expect(page.locator('#chart text.lbl.sel')).toHaveText('Joined as Analyst');
     expect(await page.evaluate(() => document.activeElement.closest('.mk') && document.activeElement.closest('.mk').textContent)).toContain('Joined as Analyst');
   });
+});
+
+test('each year gets at least 180 px on screen and the chart scrolls sideways', async ({ page }) => {
+  await openApp(page);
+  const xs = await page.locator('#chart text.ax:not(.ax-y)').evaluateAll(ts => ts.filter(t => /^\d{4}$/.test(t.textContent)).map(t => +t.getAttribute('x')));
+  expect(xs.length).toBeGreaterThan(3);
+  for (let i = 1; i < xs.length; i++) expect(xs[i] - xs[i - 1]).toBeGreaterThanOrEqual(179.5);
+  expect(await page.locator('#chartScroll').evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+  await expect(page.locator('#chartHint')).toBeVisible();
 });
