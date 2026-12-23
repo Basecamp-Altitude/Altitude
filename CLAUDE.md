@@ -14,6 +14,7 @@ Altitude is a personal career and life lifeline chart. It started as a claude.ai
 ## House rules
 
 - This repo is public. Never commit personal data, tokens or keys. Moments and photos live only in the private repo `Vibe-coder-Milo/altitude-data`.
+- Published from `Basecamp-Altitude/Altitude` to https://basecamp-altitude.github.io/Altitude/ so it has a web address (origin) of its own: the token and local data are readable by any page on the same origin. Never publish another app in this organisation.
 - The GitHub token stays on each device. It never goes into a sync, an export or a backup, and it is only ever sent to `api.github.com`.
 - Money figures are stored, synced and backed up only encrypted, and are readable only in memory. The passphrase is never stored, logged or sent. Shared pictures hold index numbers and percentages, never amounts. Use made-up figures in code, tests, docs and commit messages.
 - Never break existing data or backups. Any change to the shape of the data needs a migration that handles old docs.
