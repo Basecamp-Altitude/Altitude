@@ -371,3 +371,32 @@ test.describe('Settings: a read-only snapshot page', () => {
     await expect(page.locator('.mk')).toHaveCount(12);
   });
 });
+
+test.describe('appearance', () => {
+  const bg = page => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  test('Dark and Light override the device; Match device follows it; the choice survives a reload', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'light' });
+    await openApp(page);
+    expect(await bg(page)).toBe('rgb(246, 247, 249)');
+    await open(page);
+    await expect(page.getByRole('radio', { name: 'Match device' })).toBeChecked();
+    await page.locator('label[for="thDark"]').click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    expect(await bg(page)).toBe('rgb(14, 20, 27)');
+    expect(await page.locator('meta[name="theme-color"]').first().getAttribute('content')).toBe('#0E141B');
+    await page.reload(); await page.locator('#chart').waitFor();
+    expect(await bg(page)).toBe('rgb(14, 20, 27)');                 // set before the page draws
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await open(page);
+    await expect(page.getByRole('radio', { name: 'Dark' })).toBeChecked();
+    await page.locator('label[for="thLight"]').click();
+    expect(await bg(page)).toBe('rgb(246, 247, 249)');               // light even on a dark device
+    await page.locator('label[for="thAuto"]').click();
+    await expect(page.locator('html')).not.toHaveAttribute('data-theme', /./);
+    expect(await bg(page)).toBe('rgb(14, 20, 27)');                 // back to the device
+    expect(await page.evaluate(() => localStorage.getItem('altitude-theme'))).toBeNull();
+    await page.getByRole('radio', { name: 'Light' }).focus();       // keyboard works too
+    await page.keyboard.press('ArrowRight');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  });
+});

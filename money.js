@@ -1375,7 +1375,7 @@ function init(host) {
   let rt; window.addEventListener('resize', () => {
     clearTimeout(rt); rt = setTimeout(() => { const b = $('moChart'); if (H.state.money && b && Math.abs(b.clientWidth - M.drawn) > 2) drawCharts(); }, 150);
   });
-  try { const mq = window.matchMedia('(prefers-color-scheme: dark)'); const f = () => { if (H.state.money && $('moChart')) drawCharts(); }; if (mq.addEventListener) mq.addEventListener('change', f); } catch (e) {}
+  try { const mq = window.matchMedia('(prefers-color-scheme: dark)'); const f = () => { if (H.state.money && $('moChart')) drawCharts(); }; if (mq.addEventListener) mq.addEventListener('change', f); window.addEventListener('altitude-theme', f); } catch (e) {}
 }
 
 window.AltitudeMoneyUI = { init, available, head, render, openShare, settings };

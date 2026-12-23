@@ -1106,6 +1106,7 @@ function openSettings(){
   $('stForget').textContent = 'Forget token on this device'; $('stReplace').textContent = 'Replace everything';
   setStatus('stSyncMsg', ''); setStatus('stBackMsg', '');
   $('stToken').value = ''; resetRestore();
+  if (window.AltitudeTheme) { const v = window.AltitudeTheme.get(); document.querySelectorAll('#stTheme input').forEach(r => { r.checked = r.value === v; }); }
   $('stPhotos').hidden = !state.assets || typeof state.assets.file !== 'function' || !state.photos.some(p => p.assetId);
   state.sync = state.db.sync.status();
   if (window.AltitudeMoneyUI) window.AltitudeMoneyUI.settings($('stMoney'));
@@ -1374,6 +1375,7 @@ function bind(){
   $('btnSettings').addEventListener('click', openSettings);
   $('syncChip').addEventListener('click', openSettings);
   $('stClose').addEventListener('click', closeSettings);
+  $('stTheme').addEventListener('change', e => { if (e.target.name === 'theme' && window.AltitudeTheme) window.AltitudeTheme.set(e.target.value); });
   $('stForm').addEventListener('submit', connectToken);
   $('stSyncNow').addEventListener('click', syncNowClicked);
   $('stForget').addEventListener('click', forgetToken);

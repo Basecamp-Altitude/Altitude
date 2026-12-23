@@ -9,6 +9,7 @@
 <meta name="theme-color" content="#F6F7F9" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0E141B" media="(prefers-color-scheme: dark)">
 <meta name="mobile-web-app-capable" content="yes">
+<script src="theme.js"></script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Altitude">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -280,6 +281,7 @@ button.lg.clear{padding:3px 12px;border:1px solid var(--line-strong);color:var(-
 .chip-hit[data-s="attn"] .chip{border-color:var(--down);color:var(--down)}
 .st-sec{display:flex;flex-direction:column;gap:12px;border-top:1px solid var(--line);padding-top:16px}
 .st-sec h3{font:700 17px/1.2 var(--font-display)}
+#stTheme label{flex:1 1 auto}#stTheme span{white-space:nowrap}
 .st-body{display:flex;flex-direction:column;gap:12px}
 .st-body[hidden]{display:none}
 .st-line{font-size:15px;max-width:60ch}
@@ -635,6 +637,19 @@ input[type=file]{font-size:14px}
     </section>
 
     <section class="st-sec" id="stMoney" hidden></section>
+
+    <section class="st-sec" aria-labelledby="stLookH">
+      <h3 id="stLookH">Appearance</h3>
+      <fieldset class="field">
+        <legend class="sr-only">Colours</legend>
+        <div class="mo-seg" id="stTheme">
+          <label for="thAuto"><input type="radio" name="theme" id="thAuto" value="auto" class="sr-only"><span>Match device</span></label>
+          <label for="thLight"><input type="radio" name="theme" id="thLight" value="light" class="sr-only"><span>Light</span></label>
+          <label for="thDark"><input type="radio" name="theme" id="thDark" value="dark" class="sr-only"><span>Dark</span></label>
+        </div>
+        <p class="sec-note">Match device turns dark when your iPad or phone is in dark mode. Your choice is kept on this device only.</p>
+      </fieldset>
+    </section>
 
     <section class="st-sec" aria-labelledby="stBackH">
       <h3 id="stBackH">Backup</h3>

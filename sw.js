@@ -1,8 +1,9 @@
-const CACHE = 'altitude-v17';
+const CACHE = 'altitude-v18';
 
 const PRECACHE = [
   './',
   './index.html',
+  './theme.js',
   './store.js',
   './app.js',
   './money-store.js',
