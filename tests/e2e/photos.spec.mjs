@@ -11,6 +11,7 @@ test('photos: upload, caption, lightbox, delete', async ({ page }) => {
   await expect(page.locator('#photoStatus')).toContainText('Photo added');
   // The picture really loads from the object URL the store gave for its asset id.
   const img = page.locator('#collage .pt img');
+  await img.scrollIntoViewIfNeeded();            // a photo is fetched once it comes near the screen
   await expect(img).toHaveAttribute('src', /^blob:/);
   await expect.poll(() => img.evaluate(i => i.complete && i.naturalWidth > 0)).toBe(true);
 

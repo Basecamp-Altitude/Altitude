@@ -182,3 +182,21 @@ test('the real key strength is used by default', async () => {
   const t = Date.now(); await m.create(PASS); assert.equal(d.store.exportAll().other.money[0].iter, 600000); assert.ok(Date.now() - t < 5000);
   m.close(); d.store.close();
 });
+
+test('changing the passphrase with a new key: records move to the new key, the old key is gone, other devices need the new passphrase', async () => {
+  const gh = fakeGitHub(), a = await dev(gh); await a.money.create(PASS); await a.money.set('months/2030-01', month(7)); await a.money.set('months/2030-02', month(8)); await a.sync();
+  const b = await dev(gh); await b.sync(); await b.money.unlock(PASS);
+  const oldKeys = [...a.store.exportAll().other.money.map(d => d.id)].filter(i => /^key-/.test(i));
+  await assert.rejects(a.money.changePassphrase('not this one at all', PASS2, { newKey: true }), code('wrong'));
+  await a.money.changePassphrase(PASS, PASS2, { newKey: true });
+  assert.equal(a.money.status().state, 'open');
+  assert.deepEqual(a.money.list('months').map(m => m.balances.acc1).sort(), [7, 8]);
+  const docs = a.store.exportAll().other.money, keysNow = docs.filter(d => /^key-/.test(d.id));
+  assert.equal(keysNow.length, 1); assert.ok(!oldKeys.includes(keysNow[0].id));
+  assert.ok(docs.filter(d => !/^key-/.test(d.id)).every(d => d.k === keysNow[0].id.slice(4)), 'every record is under the new key');
+  await a.sync(); await b.sync(); await wait(() => b.money.status().state === 'locked', 'b locked');
+  await assert.rejects(b.money.unlock(PASS), code('wrong')); await b.money.unlock(PASS2);
+  assert.deepEqual(b.money.list('months').map(m => m.balances.acc1).sort(), [7, 8]);
+  const c = await dev(gh); await c.sync(); await assert.rejects(c.money.unlock(PASS), code('wrong')); await c.money.unlock(PASS2);
+  a.close(); b.close(); c.close();
+});

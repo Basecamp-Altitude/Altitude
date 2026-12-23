@@ -84,6 +84,7 @@
         blobs.set(id, blob);
         return { id };
       },
+      async file(id) { if (!blobs.has(id)) throw err('not_found'); return blobs.get(id); },
       async delete(id) { blobs.delete(id); const u = urls.get(id); if (u) { URL.revokeObjectURL(u); urls.delete(id); } },
       async url(id) {
         if (!blobs.has(id)) throw err('not_found');

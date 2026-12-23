@@ -230,3 +230,7 @@ fieldset.field legend{font-size:13px;font-weight:600;padding:0 0 6px}
 
 /* the note under a chart: small, and as wide as the card */
 #money .sec-note.mo-cap{max-width:none;font-size:12px;font-style:italic}
+/* a choice with its reason under it */
+.mo-check{display:flex;gap:10px;align-items:flex-start;margin:4px 0}
+.mo-check input{width:22px;height:22px;margin:2px 0 0;flex:none;accent-color:var(--up)}
+.mo-check label{display:flex;flex-direction:column;gap:2px;cursor:pointer}

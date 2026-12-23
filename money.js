@@ -779,6 +779,8 @@ function openMonthForm(o) {
       total.textContent = t; total.className = 'mo-total';
     } catch (e) { total.textContent = ''; }
   }
+  let totalT = 0;
+  const soonTotal = () => { clearTimeout(totalT); totalT = setTimeout(updateTotal, 150); };   // works out the whole history: not on every key
   let draftOn = !!o.draft;
   function load(month, texts, heldTexts) {
     F.month = month;
@@ -802,7 +804,7 @@ function openMonthForm(o) {
         const start = existing ? existing.balances[a.id] : prior && prior.byAccount ? prior.byAccount[a.id] : undefined;
         const f = amountField(a.name, { cents: typeof start === 'number' ? start : null, negative: g === 'cash', cls: 'mo-line' });
         if (typed != null) f.input.value = typed;
-        f.onType = updateTotal; f.input.addEventListener('blur', updateTotal);
+        f.onType = soonTotal; f.input.addEventListener('blur', updateTotal);
         F.rows.set(a.id, f);
         if (g !== 'investments') { fs.append(f.el); return; }
         const src = existing || (prior && M.data.months.find(x => x.id === prior.month)), was = heldTexts || (dd0 && dd0.holds) || {};
@@ -1189,7 +1191,10 @@ function openSecurity() {
 function openChangePass(o) {
   const a = passField('Current passphrase', 'current-password'), b = passField('New passphrase', 'new-password'), c = passField('Type the new passphrase again', 'new-password');
   const st = statusLine(), saveB = h('button', { type: 'submit', class: 'btn primary' }, 'Change passphrase');
-  const form = formEl([a.el, b.el, c.el, h('p', { class: 'sec-note' }, RULE), h('p', { class: 'sec-note mo-warn' }, WARN), st.el, actions(sp(), cancelBtn(), saveB)], async () => {
+  const nk = h('input', { type: 'checkbox', id: nid('nk') });
+  const newKey = h('div', { class: 'mo-check' }, nk, h('label', { for: nk.id }, h('strong', null, 'Also replace the encryption key'), h('span', { class: 'sec-note' },
+    ' Do this if someone may know your old passphrase. Your figures are encrypted again with a new key, so the old passphrase opens nothing you save from now on. Copies kept in your repository’s history stay as they were.')));
+  const form = formEl([a.el, b.el, c.el, h('p', { class: 'sec-note' }, RULE), newKey, h('p', { class: 'sec-note mo-warn' }, WARN), st.el, actions(sp(), cancelBtn(), saveB)], async () => {
     if (st.busy) return;
     let x = a.take(), y = b.take(), z = c.take();
     if (!x) { st.set('Enter your current passphrase.'); return; }
@@ -1197,7 +1202,7 @@ function openChangePass(o) {
     if (y !== z) { x = y = z = ''; st.set('The two passphrases do not match.'); return; }
     st.busy = true; saveB.disabled = true; saveB.textContent = 'Changing\u2026'; st.set('');
     await frame();
-    try { await M.money.changePassphrase(x, y); st.busy = false; x = y = z = ''; openSheet('Passphrase changed', [h('p', null, 'Use the new passphrase when you unlock Wealth on your other devices.'), actions(sp(), btn('Done', () => closeSheet(), 'primary'))], { keep: true }); return; }
+    try { await M.money.changePassphrase(x, y, { newKey: nk.checked }); st.busy = false; x = y = z = ''; openSheet(nk.checked ? 'Passphrase and key changed' : 'Passphrase changed', [h('p', null, 'Use the new passphrase when you unlock Wealth on your other devices.' + (nk.checked ? ' They will ask for it again.' : '')), actions(sp(), btn('Done', () => closeSheet(), 'primary'))], { keep: true }); return; }
     catch (e) { st.set(e && e.code === 'wrong' ? WRONG : e && e.code === 'weak' ? RULE : e && e.code === 'sync_first' ? CANNOT_SYNC : 'Could not change the passphrase. Try again.'); }
     x = y = z = ''; st.busy = false; saveB.disabled = false; saveB.textContent = 'Change passphrase';
   });

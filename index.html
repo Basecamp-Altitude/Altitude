@@ -638,11 +638,12 @@ input[type=file]{font-size:14px}
 
     <section class="st-sec" aria-labelledby="stBackH">
       <h3 id="stBackH">Backup</h3>
-      <p class="sec-note">A backup is a file with your moments, captions and title. Photo files are not inside a backup.</p>
+      <p class="sec-note">A backup is a file with your moments, captions and title. Photo files are not inside a backup: keep a copy of them with Download photos.</p>
       <p class="sec-note" id="stBackMoney" hidden></p>
       <div class="sheet-actions">
         <button type="button" class="btn" id="stBackup">Back up data</button>
         <button type="button" class="btn" id="stRestore">Restore from backup</button>
+        <button type="button" class="btn" id="stPhotos">Download photos</button>
         <input id="stFile" type="file" accept=".json,application/json" hidden>
       </div>
       <div id="stPreview" class="st-body st-preview" hidden>
@@ -658,6 +659,7 @@ input[type=file]{font-size:14px}
         <p class="sec-note">Replace everything removes what is here now, after saving a copy of it to your files. If sync is on, it also replaces the synced copy on your other devices.</p>
       </div>
       <p class="status ok" id="stBackMsg" role="status"></p>
+      <p class="sec-note">Deleting a photo removes it from Altitude and from your data repository, but GitHub keeps every earlier version of the repository. To remove a photo for good, delete the repository on GitHub and connect a new one.</p>
     </section>
   </div>
 </div>

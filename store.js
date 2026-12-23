@@ -627,6 +627,15 @@
         });
         scheduleSync();
       },
+      /* The photo file itself, for saving a copy. Not kept in memory or added to the device cache. */
+      file: async function (id) {
+        if (typeof id !== 'string' || !ID_RE.test(id)) throw err('bad_id', 'Bad asset id');
+        var blob = await blobGet(id);
+        if (blob) return blob;
+        var t = S.entries[RESERVED + '/' + id];
+        if ((t && t.x) || !cfg) throw err('not_found', 'No such photo');
+        return fetchAsset(cfg, id);
+      },
       url: function (id) {
         if (typeof id !== 'string' || !ID_RE.test(id)) return Promise.reject(err('bad_id', 'Bad asset id'));
         if (urls[id]) return Promise.resolve(urls[id]);

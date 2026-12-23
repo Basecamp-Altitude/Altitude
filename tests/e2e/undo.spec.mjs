@@ -9,7 +9,7 @@ const ID = '2022-01-s08';                       // "Led a flagship project", a c
 const mine = { id: 'mine-2021-06', date: '2021-06', title: 'My own moment', type: 'win', score: 2, track: 'career', story: 'Kept', reflection: '', lesson: 'L', people: 'P', createdAt: 5, extraField: { keep: ['me', 1] } };
 const bar = page => page.locator('#undoCard');
 const msg = page => page.locator('#undoMsg');
-const ids = page => page.evaluate(() => window.__store.assets._ids());
+const ids = page => page.evaluate(() => window.__store.assets._ids().sort());   // a photo has two files: the picture and its small copy for the album
 const stored = (page, path) => page.evaluate(p => { const d = window.__store._docs.get(p); return d === undefined ? null : JSON.parse(JSON.stringify(d)); }, path);
 const pendingList = page => page.evaluate(k => JSON.parse(localStorage.getItem(k) || 'null'), KEY);
 
@@ -259,26 +259,25 @@ test.describe('photo', () => {
   test('the file is kept while Undo is offered; Undo shows the picture again', async ({ page }) => {
     await clockOpen(page);
     await addPhotos(page, 1);
-    const [asset] = await ids(page);
+    const files = await ids(page); expect(files).toHaveLength(2);
     await deletePhoto(page);
     await expect(msg(page)).toHaveText('Photo deleted.');
     await expect(page.locator('#collage')).toContainText('No photos yet');
-    expect(await ids(page)).toEqual([asset]);
+    expect(await ids(page)).toEqual(files);
     const pending = await pendingList(page);
-    expect(pending).toHaveLength(1);
-    expect(pending[0].assetId).toBe(asset);
-    expect(typeof pending[0].at).toBe('number');
+    expect(pending.map(x => x.assetId).sort()).toEqual(files);
+    expect(pending.every(x => typeof x.at === 'number')).toBe(true);
 
     await page.getByRole('button', { name: 'Undo' }).click();
     await expect(msg(page)).toHaveText('Restored.');
     const img = page.locator('#collage .pt img');
     await expect(img).toHaveAttribute('src', /^blob:/);
     await expect.poll(() => img.evaluate(i => i.complete && i.naturalWidth > 0)).toBe(true);
-    expect(await ids(page)).toEqual([asset]);
+    expect(await ids(page)).toEqual(files);
     expect(await pendingList(page)).toBeNull();
     await page.mouse.move(5, 5);
     await page.clock.runFor(20000);
-    expect(await ids(page)).toEqual([asset]);                    // restored: the file is never deleted
+    expect(await ids(page)).toEqual(files);                      // restored: the files are never deleted
   });
 
   test('the file is deleted after the time', async ({ page }) => {
@@ -287,7 +286,7 @@ test.describe('photo', () => {
     await deletePhoto(page);
     await page.mouse.move(5, 5);
     await page.clock.runFor(9000);
-    expect(await ids(page)).toHaveLength(1);
+    expect(await ids(page)).toHaveLength(2);
     await page.clock.runFor(1500);
     await expect.poll(() => ids(page)).toEqual([]);
     await expect.poll(() => pendingList(page)).toBeNull();
@@ -297,7 +296,7 @@ test.describe('photo', () => {
     await clockOpen(page);
     await addPhotos(page, 1);
     await deletePhoto(page);
-    expect(await ids(page)).toHaveLength(1);
+    expect(await ids(page)).toHaveLength(2);
     await page.getByRole('button', { name: 'Dismiss' }).click();
     await expect.poll(() => ids(page)).toEqual([]);
     await expect.poll(() => pendingList(page)).toBeNull();
@@ -308,16 +307,16 @@ test.describe('photo', () => {
     await addPhotos(page, 2);
     const both = await ids(page);
     await deletePhoto(page, 1);
-    expect(await ids(page)).toHaveLength(2);
+    expect(await ids(page)).toHaveLength(4);
     await deletePhoto(page, 1);
-    await expect.poll(() => ids(page)).toHaveLength(1);
+    await expect.poll(() => ids(page)).toHaveLength(2);
     await expect(msg(page)).toHaveText('Photo deleted.');
-    const left = (await ids(page))[0];
-    expect(both).toContain(left);
+    const left = await ids(page);
+    left.forEach(x => expect(both).toContain(x));
     await page.getByRole('button', { name: 'Undo' }).click();
     await expect(msg(page)).toHaveText('Restored.');
     await expect(page.locator('#collage .pt')).toHaveCount(1);
-    expect(await ids(page)).toEqual([left]);
+    expect(await ids(page)).toEqual(left);
   });
 
   test('a file that cannot be deleted keeps its entry', async ({ page }) => {
@@ -328,8 +327,8 @@ test.describe('photo', () => {
     await page.getByRole('button', { name: 'Dismiss' }).click();
     await expect(msg(page)).toHaveText('');
     await page.clock.runFor(100);
-    expect(await pendingList(page)).toHaveLength(1);
-    expect(await ids(page)).toHaveLength(1);
+    expect(await pendingList(page)).toHaveLength(2);
+    expect(await ids(page)).toHaveLength(2);
   });
 
   test('deleting a moment while a photo bar is open makes the photo final', async ({ page }) => {

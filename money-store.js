@@ -184,6 +184,24 @@
     }
     function refresh() { return queue(function () { return closed ? undefined : rebuild(); }); }
 
+    async function replaceKey(oldPass, newPass) {
+      var olds = keyDocs(), m = await unwrap(oldPass, olds[0]);
+      if (!m) throw err('wrong', 'That passphrase does not fit');
+      m.fill(0);
+      var first = Math.min.apply(null, olds.map(function (k) { return isFinite(k.at) ? k.at : now(); }));
+      var kid = randomKid(), master = random(32), kd = await makeKeyDoc(newPass, kid, master, first - 1);   // the oldest: everybody writes with it
+      await adopt(kid, master);
+      await store.doc(COLL + '/key-' + kid).set(kd);
+      await settle();                                       // rebuild() moves every record over to the new key
+      var left = 0;
+      raw.forEach(function (d, id) { if (!KEY_ID.test(id) && d && d.k !== kid) left++; });
+      if (!left) {
+        for (var o of olds) { await store.doc(COLL + '/key-' + o.kid).delete(); keys.delete(o.kid); }
+        await settle();
+      }
+      return { moved: true, oldKeysLeft: left ? olds.length : 0 };
+    }
+
     /* ----- public ----- */
     function checkPass(p) { if (typeof p !== 'string' || p.normalize('NFKC').trim().length < MIN_PASS) throw err('weak', 'Use at least ' + MIN_PASS + ' characters'); }
     function needOpen() { if (view.state !== 'open') throw err('locked', 'Money is locked'); }
@@ -230,8 +248,11 @@
         if (view.state !== 'open') throw err('other_key', 'This passphrase opens other data');
       },
       lock: async function () { keys.clear(); plain.clear(); try { await keep.clear(); } catch (e) {} await refresh(); },
-      changePassphrase: async function (oldPass, newPass) {
+      /* With {newKey: true} the figures are also encrypted again under a new key, and the old keys are removed: an old
+         passphrase then opens nothing written from now on. Copies in the repository's history stay as they were. */
+      changePassphrase: async function (oldPass, newPass, opts) {
         checkPass(newPass); needOpen(); await upToDate();
+        if (opts && opts.newKey) return replaceKey(oldPass, newPass);
         var done = 0, main = primary();
         for (var kd of keyDocs()) {
           var m = await unwrap(oldPass, kd);

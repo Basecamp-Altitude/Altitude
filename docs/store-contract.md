@@ -45,10 +45,13 @@ They are merged apart from the rest of the document: the latest change of the sw
 
 ## Photos (assets)
 
+A photo doc holds `assetId` (the full picture, up to 1800 px) and, for photos added since the album got small copies, `thumbId` (480 px, for the album grid). The album fetches pictures only near the screen and at most four at a time.
+
 ```js
 const {id} = await store.assets.upload(blob, {type:'image/jpeg'})
 await store.assets.delete(id)
 const url = await store.assets.url(id)   // object URL, cached; rejects {code:'not_found'}
+const blob = await store.assets.file(id) // the JPEG itself, for saving a copy; not cached; rejects {code:'not_found'}
 ```
 
 Upload errors use these codes: `too_large` (over 10 MB), `unsupported_type`, `quota_or_state`, `rate_limited`.

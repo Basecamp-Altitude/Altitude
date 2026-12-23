@@ -91,16 +91,30 @@ const dirOf = s => s > 0 ? 'pos' : s < 0 ? 'neg' : 'flat';
    Resolved URLs are remembered, so a re-render shows the picture at once and asks for nothing again. */
 const photoUrls = new Map(), photoPending = new Map(), photoFailed = new Map();
 const PHOTO_RETRY_MS = 20000;
-const cachedSrc = p => p.data || (p.assetId ? photoUrls.get(p.assetId) || '' : '');
-function photoSrcAsync(p){
+/* thumb: the small copy made for the album grid (photos added before it existed have none, and use the full one). */
+const cachedSrc = (p, thumb) => p.data || (thumb && p.thumbId && photoUrls.get(p.thumbId)) || (p.assetId ? photoUrls.get(p.assetId) || '' : '');
+function photoSrcAsync(p, thumb){
   if (p.data) return Promise.resolve(p.data);
-  const id = p.assetId;
+  const id = thumb && p.thumbId ? p.thumbId : p.assetId;
+  if (id !== p.assetId) return fetchPhoto(id).catch(() => fetchPhoto(p.assetId));    // a missing small copy: the full one will do
+  return fetchPhoto(id);
+}
+/* At most four photos are fetched at a time, so a long album never asks GitHub for everything at once. */
+const photoQueue = [], PHOTO_AT_ONCE = 4; let photoBusy = 0;
+function inTurn(fn){
+  return new Promise((res, rej) => {
+    photoQueue.push(() => { photoBusy++; return Promise.resolve().then(fn).then(res, rej).finally(() => { photoBusy--; nextPhoto(); }); });
+    nextPhoto();
+  });
+}
+function nextPhoto(){ while (photoBusy < PHOTO_AT_ONCE && photoQueue.length) photoQueue.shift()(); }
+function fetchPhoto(id){
   if (!id || !state.assets) return Promise.reject(new Error('nophoto'));
   if (photoUrls.has(id)) return Promise.resolve(photoUrls.get(id));
   const failedAt = photoFailed.get(id);
   if (failedAt && Date.now() - failedAt < PHOTO_RETRY_MS) return Promise.reject(new Error('unavailable'));
   if (!photoPending.has(id)) {
-    const pr = Promise.resolve().then(() => state.assets.url(id)).then(u => { photoUrls.set(id, u); photoFailed.delete(id); return u; }, e => { photoFailed.set(id, Date.now()); throw e; });
+    const pr = inTurn(() => state.assets.url(id)).then(u => { photoUrls.set(id, u); photoFailed.delete(id); return u; }, e => { photoFailed.set(id, Date.now()); throw e; });
     const done = () => photoPending.delete(id);
     pr.then(done, done);
     photoPending.set(id, pr);
@@ -119,14 +133,20 @@ function norm(id, d){
 }
 function normPhoto(id, d){
   d = d || {}; const o = Number(d.order);
-  return {id, assetId:d.assetId || '', data:d.data || '', caption:String(d.caption || ''), when:String(d.when || ''),
+  return {id, assetId:d.assetId || '', thumbId:typeof d.thumbId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(d.thumbId) ? d.thumbId : '', data:d.data || '', caption:String(d.caption || ''), when:String(d.when || ''),
     track:d.track === 'life' ? 'life' : 'career', size:SIZES.indexOf(d.size) >= 0 ? d.size : 'auto', order:isFinite(o) ? o : 0, createdAt:d.createdAt || 0};
 }
 function sortedPhotos(){
   return state.photos.filter(p => (state.view === 'both' || p.track === state.view) && (p.assetId || p.data)).sort((a,b) => a.order - b.order || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
 }
+/* Asked for many times per redraw: sorted once for each new list of moments and view. */
+const sortMemo = {ev:null, view:null, out:[]};
 function sorted(){
-  return state.events.filter(e => inView(e) && parse(e.date)).slice().sort((a,b) => tOf(a.date)-tOf(b.date) || a.createdAt-b.createdAt || a.id.localeCompare(b.id));
+  if (sortMemo.ev !== state.events || sortMemo.view !== state.view) {
+    sortMemo.out = state.events.filter(e => inView(e) && parse(e.date)).sort((a,b) => tOf(a.date)-tOf(b.date) || a.createdAt-b.createdAt || a.id.localeCompare(b.id));
+    sortMemo.ev = state.events; sortMemo.view = state.view;
+  }
+  return sortMemo.out.slice();
 }
 /* The one source for anything that leaves the page (the picture and the copied text): moments set to hide when sharing are not in it. */
 const shareable = () => sorted().filter(e => !e.private);
@@ -138,15 +158,23 @@ function ensureSel(){
   if (!evs.some(e => e.id === state.selId)) { const real = evs.filter(e => !isPlanned(e)); state.selId = (real.length ? real[real.length-1] : evs[0]).id; }
 }
 const photoMissing = () => h('span', {class:'ph-miss'}, 'Photo unavailable');
-function photoImg(p, alt){
-  const img = h('img', {loading:'lazy', decoding:'async'});
+/* A photo is fetched only when it comes near the screen. */
+let photoSeen = null;
+function whenNear(el, fn){
+  if (typeof IntersectionObserver !== 'function') { fn(); return; }
+  if (!photoSeen) photoSeen = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting && e.target.__near) { photoSeen.unobserve(e.target); const f = e.target.__near; e.target.__near = null; f(); } }), {rootMargin:'600px 0px'});
+  el.__near = fn; photoSeen.observe(el);
+}
+function photoImg(p, alt, thumb){
+  const img = h('img', {decoding:'async'});
   img.addEventListener('error', () => {
-    if (p.assetId && img.getAttribute('src') === photoUrls.get(p.assetId)) { photoUrls.delete(p.assetId); photoFailed.set(p.assetId, Date.now()); }
+    [p.thumbId, p.assetId].forEach(id => { if (id && img.getAttribute('src') === photoUrls.get(id)) { photoUrls.delete(id); photoFailed.set(id, Date.now()); } });
     img.replaceWith(photoMissing());
   });
   const show = u => { img.alt = alt || ''; img.src = u; };
-  const now = cachedSrc(p);
-  if (now) show(now); else photoSrcAsync(p).then(show, () => img.replaceWith(photoMissing()));
+  const now = cachedSrc(p, thumb);
+  if (now) show(now);
+  else { img.alt = alt || ''; whenNear(img, () => { if (img.isConnected) photoSrcAsync(p, thumb).then(show, () => img.replaceWith(photoMissing())); }); }
   return img;
 }
 
@@ -550,13 +578,13 @@ function renderPhotos(){
       ? h('span', {class:'pt-cap'}, p.when ? h('span', {class:'pt-when'}, p.when) : null, p.caption ? h('span', {class:'pt-text'}, p.caption) : null)
       : (state.canEdit ? h('span', {class:'pt-cap'}, h('span', {class:'pt-text pt-hint'}, 'Add a caption')) : null);
     grid.append(h('div', {class:'pt ' + size},
-      h('button', {class:'pt-main', type:'button', 'aria-label':(p.caption || 'Photo ' + (i+1)) + ', open larger', onclick:() => openLightbox(items, i)}, photoImg(p, p.caption || ''), cap),
+      h('button', {class:'pt-main', type:'button', 'aria-label':(p.caption || 'Photo ' + (i+1)) + ', open larger', onclick:() => openLightbox(items, i)}, photoImg(p, p.caption || '', true), cap),
       state.canEdit ? h('button', {class:'pt-edit', type:'button', 'aria-label':'Edit caption for photo ' + (i+1), onclick:() => openPhotoEditor(p.id)}, icon('edit', 18)) : null));
   });
   box.append(grid);
 }
 let dataRev = 0;   // goes up whenever the page redraws from new data: a picture started before it is thrown away
-function renderAll(){ dataRev++; pendingSave = null; if (state.money && !moneyOn()) state.money = false; document.body.classList.toggle('mo-on', !!state.money); ensureSel(); renderTabs(); renderHead(); renderLegend(); renderBanner(); renderChart(); renderDetail(); renderList(); renderPhotos(); if (!$('shareSheet').hidden) renderShare(); if (window.AltitudeMoneyUI) window.AltitudeMoneyUI.render(state.money); }
+function renderAll(){ dataRev++; pendingSave = null; if (state.money && !moneyOn()) state.money = false; document.body.classList.toggle('mo-on', !!state.money); ensureSel(); renderTabs(); renderHead(); if (!state.money) { renderLegend(); renderBanner(); renderChart(); renderDetail(); renderList(); renderPhotos(); }   /* hidden while Wealth shows: drawn when Journey comes back */ if (!$('shareSheet').hidden) renderShare(); if (window.AltitudeMoneyUI) window.AltitudeMoneyUI.render(state.money); }
 
 /* ---------- lightbox ---------- */
 const lb = {items:[], i:0, from:null, seq:0};
@@ -580,7 +608,7 @@ function closeLightbox(){ lb.seq++; $('lb').hidden = true; syncInert(); $('lbImg
 function stepLb(d){ lb.i = (lb.i + d + lb.items.length) % lb.items.length; showLb(); }
 
 /* ---------- editing ---------- */
-async function shrink(file, max){
+async function shrink(file, max, quality){
   let bmp;
   try { bmp = await createImageBitmap(file, {imageOrientation:'from-image'}); } catch (e) { bmp = await createImageBitmap(file); }
   const s = Math.min(1, (max || 1600) / Math.max(bmp.width, bmp.height));
@@ -590,7 +618,7 @@ async function shrink(file, max){
   g.fillStyle = '#FFFFFF'; g.fillRect(0, 0, w, hh);          // a JPEG has no transparency: see-through parts become white, not black
   g.drawImage(bmp, 0, 0, w, hh);
   if (bmp.close) bmp.close();                                // an iPad has little memory to spare for a big photo
-  try { return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('encode')), 'image/jpeg', 0.86)); }
+  try { return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('encode')), 'image/jpeg', quality || 0.86)); }
   finally { c.width = c.height = 0; }
 }
 function uploadMsg(err){
@@ -706,13 +734,17 @@ async function addPhotos(files){
   let order = state.photos.reduce((m, p) => Math.max(m, p.order), 0), ok = 0, n = 0, fail = '';
   for (const f of files) {
     n++; setStatus('photoStatus', `Uploading photo ${n} of ${files.length}…`, true);
-    let r;
-    try { r = await state.assets.upload(await shrink(f, 1800), {type:'image/jpeg'}); }
+    let r, t = null;
+    try {
+      const big = await shrink(f, 1800);
+      r = await state.assets.upload(big, {type:'image/jpeg'});
+      try { t = await state.assets.upload(await shrink(big, 480, 0.8), {type:'image/jpeg'}); } catch (e) { t = null; }   // the album grid's small copy: the photo works without it
+    }
     catch (err) { fail = uploadMsg(err); continue; }
     order += 1;
     const id = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-    try { await state.db.doc('photos/' + id).set({track:state.view, assetId:r.id, caption:'', when:'', size:'auto', order, createdAt:Date.now()}); ok++; }
-    catch (err) { fail = 'A photo uploaded but could not be saved. Try again.'; try { await state.assets.delete(r.id); } catch (e) {} }
+    try { await state.db.doc('photos/' + id).set({track:state.view, assetId:r.id, thumbId:t ? t.id : '', caption:'', when:'', size:'auto', order, createdAt:Date.now()}); ok++; }
+    catch (err) { fail = 'A photo uploaded but could not be saved. Try again.'; try { await state.assets.delete(r.id); if (t) await state.assets.delete(t.id); } catch (e) {} }
   }
   if (fail) setStatus('photoStatus', (ok ? ok + ' added. ' : '') + fail);
   else setStatus('photoStatus', ok === 1 ? 'Photo added. Tap the pencil on it to write a caption.' : ok + ' photos added. Tap the pencil on a photo to write its caption.', true);
@@ -765,13 +797,14 @@ async function deletePhoto(){
   if (!pe.id || pe.busy) return;
   if (!pe.confirmDel) { pe.confirmDel = true; $('pDelete').textContent = 'Tap again to delete'; setTimeout(() => { pe.confirmDel = false; $('pDelete').textContent = 'Delete photo'; }, 4000); return; }
   const id = pe.id, p = state.photos.find(x => x.id === id), raw = rawDocs('photos', [id]).get(id); pe.busy = true;
-  const file = p && p.assetId && state.assets ? p.assetId : '';
+  const file = p && p.assetId && state.assets ? p.assetId : '', small = p && p.thumbId && state.assets ? p.thumbId : '';
+  if (raw && small) addPendingDrop(small);
   if (raw && file) addPendingDrop(file);     // written first: if the app closes during the Undo window, the next start deletes the file
   try { await state.db.doc('photos/' + id).delete(); }
-  catch (err) { if (raw && file) removePendingDrop(file); pe.busy = false; setStatus('pStatus', 'Could not delete. Try again.'); return; }
-  if (!raw && file) await dropAssets([file]);   // no raw copy to restore from: delete as before, no Undo
+  catch (err) { if (raw && file) removePendingDrop(file); if (raw && small) removePendingDrop(small); pe.busy = false; setStatus('pStatus', 'Could not delete. Try again.'); return; }
+  if (!raw && file) await dropAssets([file].concat(small ? [small] : []));   // no raw copy to restore from: delete as before, no Undo
   pe.busy = false; closePhotoEditor();
-  if (raw) undoOffer({msg:'Photo deleted.', items:[{path:'photos/' + id, doc:raw}], assetId:file});
+  if (raw) undoOffer({msg:'Photo deleted.', items:[{path:'photos/' + id, doc:raw}], assetId:file, thumbId:small});
 }
 
 /* share and export */
@@ -925,6 +958,56 @@ async function saveBackup(statusId){
   else setStatus(statusId, 'Backup ready. It holds your moments and captions, hidden ones included, not the photo files.', true);
 }
 
+/* ---------- every photo file, in parts ----------
+   The repository is the only home of the photo files, so this saves a copy: a zip of up to 50 photos per tap
+   (an iPad can hold that much at once), with a list of captions. Each tap saves the next part. */
+const ZIP_PART = 50;
+let crcT = null, photoPart = 0;
+function crc32(b){
+  if (!crcT) { crcT = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; crcT[n] = c >>> 0; } }
+  let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = crcT[(c ^ b[i]) & 255] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+/* A zip without compression (a JPEG does not get smaller): [{name, bytes}] -> Blob. */
+function zipFiles(files){
+  const enc = new TextEncoder(), out = [], central = []; let off = 0, csize = 0;
+  const le = (n, size) => { const a = new Uint8Array(size); for (let i = 0; i < size; i++) a[i] = (n >>> (8 * i)) & 255; return a; };
+  files.forEach(f => {
+    const name = enc.encode(f.name), crc = crc32(f.bytes), sz = f.bytes.length;
+    const head = [le(0x04034b50, 4), le(20, 2), le(0x0800, 2), le(0, 2), le(0, 2), le(0x21, 2), le(crc, 4), le(sz, 4), le(sz, 4), le(name.length, 2), le(0, 2), name];
+    central.push([le(0x02014b50, 4), le(20, 2), le(20, 2), le(0x0800, 2), le(0, 2), le(0, 2), le(0x21, 2), le(crc, 4), le(sz, 4), le(sz, 4), le(name.length, 2), le(0, 2), le(0, 2), le(0, 2), le(0, 2), le(0, 4), le(off, 4), name]);
+    head.forEach(x => { out.push(x); off += x.length; }); out.push(f.bytes); off += sz;
+  });
+  central.forEach(c => c.forEach(x => { out.push(x); csize += x.length; }));
+  out.push(le(0x06054b50, 4), le(0, 2), le(0, 2), le(files.length, 2), le(files.length, 2), le(csize, 4), le(off, 4), le(0, 2));
+  return new Blob(out, {type:'application/zip'});
+}
+async function downloadPhotos(){
+  const st = 'stBackMsg';
+  if (!state.assets || typeof state.assets.file !== 'function') return;
+  const list = state.photos.filter(p => p.assetId).sort((a, b) => a.track.localeCompare(b.track) || a.order - b.order || a.createdAt - b.createdAt);
+  if (!list.length) { setStatus(st, 'There are no photos to download yet.'); return; }
+  const parts = Math.ceil(list.length / ZIP_PART), k = photoPart % parts, name = parts > 1 ? 'altitude-photos-' + ymd() + '-part-' + (k + 1) + '-of-' + parts + '.zip' : 'altitude-photos-' + ymd() + '.zip';
+  let blob = pendingSave && pendingSave.filename === name ? pendingSave.blob : null, missing = 0;
+  if (!blob) {
+    const slice = list.slice(k * ZIP_PART, (k + 1) * ZIP_PART), files = [], lines = [];
+    for (let i = 0; i < slice.length; i++) {
+      const p = slice[i], n = k * ZIP_PART + i + 1, file = p.track + '-' + String(n).padStart(3, '0') + '.jpg';
+      setStatus(st, 'Getting photo ' + (i + 1) + ' of ' + slice.length + (parts > 1 ? ' (part ' + (k + 1) + ' of ' + parts + ')' : '') + '…', true);
+      try { files.push({name:file, bytes:new Uint8Array(await (await state.assets.file(p.assetId)).arrayBuffer())}); lines.push(file + '\t' + (p.when || '') + '\t' + p.caption.replace(/\s+/g, ' ')); }
+      catch (e) { missing++; }
+    }
+    if (!files.length) { setStatus(st, 'Those photos could not be fetched. Check that sync is working, then try again.'); return; }
+    files.push({name:'captions.txt', bytes:new TextEncoder().encode('File\tWhen\tCaption\n' + lines.join('\n') + '\n')});
+    blob = zipFiles(files);
+  }
+  let r; try { r = await saveFile(name, blob); } catch (e) { setStatus(st, 'Could not save the photos.'); return; }
+  if (r === 'again') { setStatus(st, 'Ready. Tap Download photos again.', true); return; }
+  if (r === 'cancelled') { setStatus(st, 'Not saved.'); return; }
+  photoPart = k + 1;
+  setStatus(st, (parts > 1 ? 'Part ' + (k + 1) + ' of ' + parts + ' saved.' + (k + 1 < parts ? ' Tap Download photos for the next part.' : ' That was the last part.') : 'Photos saved.') + (missing ? ' ' + plural(missing, 'photo', 'photos') + ' could not be fetched.' : ''), true);
+}
+
 /* title editor */
 const mt = {busy:false, from:null};
 function openMeta(){
@@ -1023,6 +1106,7 @@ function openSettings(){
   $('stForget').textContent = 'Forget token on this device'; $('stReplace').textContent = 'Replace everything';
   setStatus('stSyncMsg', ''); setStatus('stBackMsg', '');
   $('stToken').value = ''; resetRestore();
+  $('stPhotos').hidden = !state.assets || typeof state.assets.file !== 'function' || !state.photos.some(p => p.assetId);
   state.sync = state.db.sync.status();
   if (window.AltitudeMoneyUI) window.AltitudeMoneyUI.settings($('stMoney'));
   $('settings').hidden = false; syncInert(); renderSettings(); $('stClose').focus();
@@ -1179,7 +1263,7 @@ function removePendingDrop(id){ const l = readDrops(), n = l.filter(x => x.asset
 /* Deletes a picture file that no photo uses any more. The entry stays if the file could not be deleted. */
 async function settleDrop(id){
   if (!undo.photosReady || !state.assets) return;
-  if (state.photos.some(p => p.assetId === id)) { removePendingDrop(id); return; }
+  if (state.photos.some(p => p.assetId === id || p.thumbId === id)) { removePendingDrop(id); return; }   // brought back by Undo
   const failed = await dropAssets([id]);
   if (!failed.length) removePendingDrop(id);
 }
@@ -1226,7 +1310,7 @@ function undoRender(){
   }
 }
 /* An offer that ends for good: its picture file can go now. */
-function undoRelease(c){ if (c && c.mode === 'offer' && c.assetId) { if (c.busy) c.closed = true; else settleDrop(c.assetId).catch(() => {}); } }
+function undoRelease(c){ if (c && c.mode === 'offer' && c.assetId) { if (c.busy) c.closed = true; else [c.assetId].concat(c.thumbId ? [c.thumbId] : []).forEach(id => settleDrop(id).catch(() => {})); } }
 function undoFinish(){
   const c = undo.cur; if (!c) return;
   clearTimeout(undo.timer); undo.timer = null; undo.wasHeld = false; undo.cur = null; undo.hover = false;
@@ -1235,7 +1319,7 @@ function undoFinish(){
 function undoOffer(o){
   undoRelease(undo.cur);
   clearTimeout(undo.timer); undo.timer = null; undo.wasHeld = false; undo.left = UNDO_MS;
-  undo.cur = {msg:o.msg, items:o.items, selId:o.selId || '', assetId:o.assetId || '', mode:'offer', busy:false, closed:false, first:o.items[0]};
+  undo.cur = {msg:o.msg, items:o.items, selId:o.selId || '', assetId:o.assetId || '', thumbId:o.thumbId || '', mode:'offer', busy:false, closed:false, first:o.items[0]};
   undoRender(); undoClock();
 }
 async function undoDo(){
@@ -1253,6 +1337,7 @@ async function undoDo(){
     return;
   }
   if (c.assetId) removePendingDrop(c.assetId);
+  if (c.thumbId) removePendingDrop(c.thumbId);
   if (c.selId) {
     const e = norm(c.selId, c.first.doc);
     if (parse(e.date) && inView(e)) { state.pendingSel = c.selId; select(c.selId, {reveal:true}); }
@@ -1274,7 +1359,8 @@ function bindUndo(){
 
 /* ---------- start ---------- */
 function bind(){
-  $('chartScroll').addEventListener('scroll', chartEdges, {passive:true});
+  let edgeFrame = 0;   // once per frame, however fast the scroll events come
+  $('chartScroll').addEventListener('scroll', () => { if (!edgeFrame) edgeFrame = requestAnimationFrame(() => { edgeFrame = 0; chartEdges(); }); }, {passive:true});
   const chart = $('chart');
   chart.addEventListener('click', ev => { const g = ev.target.closest && ev.target.closest('.mk'); if (g) select(g.getAttribute('data-id'), {reveal:true}); });
   chart.addEventListener('keydown', ev => { if (ev.key !== 'Enter' && ev.key !== ' ') return; const g = ev.target.closest && ev.target.closest('.mk'); if (g) { ev.preventDefault(); select(g.getAttribute('data-id'), {reveal:true}); } });
@@ -1293,6 +1379,7 @@ function bind(){
   $('stForget').addEventListener('click', forgetToken);
   $('stConflictDl').addEventListener('click', downloadConflicts);
   $('stBackup').addEventListener('click', () => saveBackup('stBackMsg'));
+  $('stPhotos').addEventListener('click', downloadPhotos);
   $('stRestore').addEventListener('click', () => $('stFile').click());
   $('stFile').addEventListener('change', ev => { const f = ev.target.files && ev.target.files[0]; chooseBackup(f); });
   $('stMerge').addEventListener('click', () => runRestore('merge'));
@@ -1398,7 +1485,7 @@ async function init(){
   }, err => { state.loaded = true; state.error = (err && err.code) || 'error'; renderAll(); });
   store.collection('photos').onSnapshot(snap => {
     state.photos = snap.docs.map(d => normPhoto(d.id, d.data()));
-    const live = new Set(state.photos.map(p => p.assetId).filter(Boolean));
+    const live = new Set(state.photos.flatMap(p => [p.assetId, p.thumbId]).filter(Boolean));
     Array.from(photoUrls.keys()).forEach(id => { if (!live.has(id)) forgetPhotoUrl(id); });
     renderPhotos(); refreshOrderButtons();
     if (!undo.photosReady) { undo.photosReady = true; processDrops(); }
