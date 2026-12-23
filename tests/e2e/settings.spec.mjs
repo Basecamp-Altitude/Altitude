@@ -249,8 +249,24 @@ test.describe('Settings: backup and restore', () => {
     expect(await page.evaluate(() => window.__store.exportAll().events.length)).toBe(18);
     await page.locator('#stReplace').click();
     await expect(page.locator('#stBackMsg')).toContainText('Restored');
+    await expect(page.locator('#stBackMsg')).toContainText('The copy of what was here before is in your files.');
     const ids = await page.evaluate(() => window.__store.exportAll().events.map(e => e.id).sort());
     expect(ids).toEqual(['2018-07-s03', 'new-one', 'new-two']);
+  });
+
+  test('Replace everything first saves a copy of what is here, and warns when the backup is older than the latest change', async ({ page, isMobile }) => {
+    test.skip(isMobile, 'download link path is tested on the desktop project');
+    await openApp(page);
+    await page.evaluate(() => window.__store.doc('events/fresh').set({ track: 'career', date: '2026-01', type: 'win', title: 'Fresh', score: 2, story: '', reflection: '', lesson: '', people: '' }));
+    await open(page);
+    await page.locator('#stFile').setInputFiles(file('b.json', Object.assign({}, backup, { exportedAt: '2020-01-02T09:00:00.000Z' })));
+    await expect(page.locator('#stPrevOld')).toContainText('This backup is older than your latest change here');
+    await page.locator('#stReplace').click();
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('#stReplace').click()]);
+    expect(dl.suggestedFilename()).toMatch(/^altitude-before-restore-\d{4}-\d{2}-\d{2}\.json$/);
+    const before = JSON.parse(await downloadText(dl));
+    expect(before.events.map(e => e.id)).toContain('fresh');
+    await expect(page.locator('#stBackMsg')).toContainText('Restored');
   });
 
   test('Cancel closes the preview and changes nothing', async ({ page }) => {

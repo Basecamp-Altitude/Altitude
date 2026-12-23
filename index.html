@@ -328,6 +328,11 @@ input[type=file]{font-size:14px}
 .th img{width:100%;height:100%;object-fit:cover;display:block}
 .th button{position:absolute;top:4px;right:4px;width:40px;height:40px;border-radius:50%;border:0;background:rgba(10,16,22,.7);color:#fff;display:grid;place-items:center;cursor:pointer}
 .status{min-height:20px;font-size:13px;color:var(--down)}
+.st-warn{font-size:14px;color:var(--down);max-width:60ch}
+/* update bar: at the top, so it never covers the undo bar */
+.upd{position:fixed;z-index:45;top:max(12px,env(safe-area-inset-top,0px));left:16px;right:16px;margin:0 auto;width:fit-content;display:flex;align-items:center;gap:8px;max-width:480px;padding:6px 6px 6px 16px;background:var(--surface);color:var(--ink);border:1px solid var(--line-strong);border-radius:12px;box-shadow:var(--shadow)}
+.upd[hidden]{display:none}
+.upd-msg{font-size:14px;flex:1 1 auto;min-width:0}
 .status.ok{color:var(--muted)}
 .status:empty{display:none}
 .sheet-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
@@ -453,6 +458,11 @@ input[type=file]{font-size:14px}
 
 </div>
 
+<div class="upd" id="updBar" role="status" hidden>
+  <span class="upd-msg">A new version of Altitude is ready.</span>
+  <button type="button" class="btn small primary" id="updGo">Reload</button>
+  <button type="button" class="btn small quiet" id="updLater">Later</button>
+</div>
 <div class="undo" id="undoBar">
   <div class="undo-card" id="undoCard">
     <span class="undo-msg" id="undoMsg" role="status"></span>
@@ -637,13 +647,14 @@ input[type=file]{font-size:14px}
       <div id="stPreview" class="st-body st-preview" hidden>
         <p class="st-line" id="stPrevInfo"></p>
         <p class="sec-note" id="stPrevNew"></p>
+        <p class="st-warn" id="stPrevOld" hidden></p>
         <p class="sec-note">Photo files are not inside a backup, so a restored photo only shows if its picture is still on this device or in your synced copy.</p>
         <div class="sheet-actions">
           <button type="button" class="btn primary" id="stMerge">Add to what I have</button>
           <button type="button" class="btn danger" id="stReplace">Replace everything</button>
           <button type="button" class="btn" id="stPrevCancel">Cancel</button>
         </div>
-        <p class="sec-note">Replace everything removes what is here now. If sync is on, it also replaces the synced copy on your other devices.</p>
+        <p class="sec-note">Replace everything removes what is here now, after saving a copy of it to your files. If sync is on, it also replaces the synced copy on your other devices.</p>
       </div>
       <p class="status ok" id="stBackMsg" role="status"></p>
     </section>

@@ -1,4 +1,4 @@
-const CACHE = 'altitude-v14';
+const CACHE = 'altitude-v15';
 
 const PRECACHE = [
   './',
@@ -28,7 +28,8 @@ const NETWORK_FIRST_TIMEOUT = 4000;
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
-    await Promise.all(PRECACHE.map((url) => cache.add(url).catch(() => {})));
+    // Straight from the network, past the browser's own cache, so a new version never stores an old file.
+    await Promise.all(PRECACHE.map((url) => cache.add(new Request(url, { cache: 'reload' })).catch(() => {})));
   })());
   self.skipWaiting();
 });
@@ -55,16 +56,16 @@ function withTimeout(promise, ms) {
   });
 }
 
-async function networkFirst(req) {
+async function networkFirst(req, key) {
   const cache = await caches.open(CACHE);
   const fresh = fetch(req, { cache: 'no-cache' }).then((res) => {
-    if (res.ok) cache.put(req, res.clone()).catch(() => {});
+    if (res.ok) cache.put(key || req, res.clone()).catch(() => {});
     return res;
   });
   try {
     return await withTimeout(fresh, NETWORK_FIRST_TIMEOUT);
   } catch (err) {
-    const cached = await cache.match(req);
+    const cached = await cache.match(key || req);
     if (cached) return cached;
     return fresh;
   }
@@ -94,7 +95,11 @@ self.addEventListener('fetch', (event) => {
   }
 
   const path = url.pathname;
-  if (req.mode === 'navigate' || /\.(html|js|webmanifest)$/i.test(path)) {
+  if (req.mode === 'navigate') {            // one stored page, whatever the address carries after it
+    event.respondWith(networkFirst(req, new URL('./', self.location).href));
+    return;
+  }
+  if (/\.(html|js|css|webmanifest)$/i.test(path)) {
     event.respondWith(networkFirst(req));
     return;
   }

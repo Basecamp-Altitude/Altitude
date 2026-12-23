@@ -284,12 +284,20 @@ async function guarded(st, btns, fn) {
   st.busy = true; btns.forEach(b => { b.disabled = true; }); st.set('Saving…', true);
   let ok = false;
   try { ok = await fn(); st.busy = false; }
-  catch (e) { st.busy = false; st.set(e && e.code === 'locked' ? 'Wealth is locked. Unlock it and try again.' : 'Could not save. Try again.'); }
+  catch (e) { st.busy = false; st.set(e && e.code === 'locked' ? 'Wealth is locked. Unlock it and try again.' : e && e.code === 'too_large' ? 'This is too much to keep in one record. Shorten the name or notes and try again.' : 'Could not save. Try again.'); }
   if (!ok || !sh.open) { btns.forEach(b => { b.disabled = false; }); if (ok) st.set(''); }
   else btns.forEach(b => { b.disabled = false; });
   return ok;
 }
-const savePath = (coll, id, data) => M.money.set(coll + '/' + id, data);
+/* A property is saved in parts once it grows past what one record holds (see splitProperty in money-calc.js). */
+async function saveProperty(id, data) {
+  const s = calc().splitProperty(id, data), keep = new Set(s.parts.map(p => p.id));
+  for (const p of s.parts) await M.money.set('properties/' + p.id, p.data);     // parts first: a save cut short loses nothing
+  await M.money.set('properties/' + id, s.main);
+  for (const x of M.money.list('properties')) if (calc().partOf(x.id) === id && !keep.has(x.id)) await M.money.delete('properties/' + x.id);
+}
+const savePath = (coll, id, data) => coll === 'properties' ? saveProperty(id, data) : M.money.set(coll + '/' + id, data);
+const listColl = c => c === 'properties' ? calc().joinProperties(M.money.list(c)) : M.money.list(c);
 /* Delete with the page's undo bar. The bar shows no title and no amount. */
 async function removeRecord(coll, id, msg) {
   const rec = M.money.list(coll).find(x => x.id === id); if (!rec) return;
@@ -305,7 +313,7 @@ function refreshData() {
   M.fail = false;
   if (!m || M.status.state !== 'open') { M.data = null; M.hist = []; M.skipped = 0; return; }
   const raw = {};
-  ['accounts', 'months', 'properties', 'payments', 'salary', 'bonuses'].forEach(c => { raw[c] = m.list(c); });
+  ['accounts', 'months', 'properties', 'payments', 'salary', 'bonuses'].forEach(c => { raw[c] = listColl(c); });
   M.now = curMonth();
   try {
     const c = calc().clean(raw);
@@ -328,6 +336,7 @@ async function ensureOpen() {
     M.money = await window.AltitudeMoney.open(H.state.db);
     M.unsub = M.money.onChange(onChange);
     M.phase = 'ready'; refreshData();
+    if (bootIdle) { bootIdle = false; await autoLock(true); }
   } catch (e) { M.phase = e && e.code === 'unsupported' ? 'unsupported' : 'error'; }
   render(H.state.money);
 }
@@ -396,7 +405,7 @@ function unlockCard() {
   btn.disabled = M.busy;
   return card(
     h('h2', { class: 'mo-h' }, 'Wealth is locked on this device'),
-    h('p', null, 'Enter your passphrase. You only need to do this once on each device.'),
+    h('p', null, 'Enter your passphrase. Wealth locks itself after 15 minutes away.'),
     formEl([p.el, msg, actions(btn, sp(), h('button', { type: 'button', class: 'btn small', onclick: () => openErase() }, 'Forgot your passphrase?'))], () => doUnlock(p)));
 }
 async function doUnlock(p) {
@@ -1115,13 +1124,13 @@ function openImport() {
   });
   function show(r) {
     const d = r.data, months = d.months.map(m => m.id).sort(), rows = calc().history(d, M.now).filter(x => x.recorded), last = rows[rows.length - 1];
-    const have = new Map(); FILE_COLLS.forEach(c => { M.money.list(c).forEach(x => have.set(c + '/' + x.id, bare(x))); M.data[c].forEach(x => have.set(c + '/' + x.id, bare(x))); });   // the checked record, so a field added later is not a difference
+    const have = new Map(); FILE_COLLS.forEach(c => { listColl(c).forEach(x => have.set(c + '/' + x.id, bare(x))); M.data[c].forEach(x => have.set(c + '/' + x.id, bare(x))); });   // the checked record, so a field added later is not a difference
     const todo = r.recs.filter(x => !have.has(x.path) || !sameRec(have.get(x.path), x.data)), replaced = todo.filter(x => have.has(x.path)).length;
     const facts = [['Accounts', d.accounts.length], ['Months', months.length ? months.length + ' (' + monthLabel(months[0]) + ' to ' + monthLabel(months[months.length - 1]) + ')' : 0], ['Properties', d.properties.length], ['Payments and costs', d.payments.length],
       ['Pay records', d.salary.length], ['Bonuses', d.bonuses.length]].filter(x => x[1]);
     if (last) facts.push(['Net worth in ' + monthLabel(last.month), usd(last.total)]);
     const load = btn('Load these figures', () => guarded(st, [load, choose], async () => {
-      for (let i = 0; i < todo.length; i++) { st.set('Saving ' + (i + 1) + ' of ' + todo.length + '\u2026', true); await M.money.set(todo[i].path, todo[i].data); }
+      for (let i = 0; i < todo.length; i++) { st.set('Saving ' + (i + 1) + ' of ' + todo.length + '\u2026', true); const [tc, ti] = todo[i].path.split('/'); await savePath(tc, ti, todo[i].data); }
       closeSheet(); return true;
     }), 'primary');
     box.replaceChildren(h('dl', { class: 'mo-facts' }, facts.map(x => factRow(x[0], String(x[1])))),
@@ -1297,8 +1306,31 @@ function settings(el) {
   el.append(h('h3', null, 'Wealth'), h('p', { class: 'sec-note' }, 'Wealth is hidden on this device.'),
     h('div', { class: 'sheet-actions' }, h('button', { type: 'button', class: 'btn', onclick: () => { setHidden(false); el.hidden = true; el.replaceChildren(); H.refreshTabs(); } }, 'Show Wealth')));
 }
+/* ---------- locks itself ----------
+   After 15 minutes away (the app in the background, closed, or not touched) Wealth locks: the working keys are cleared
+   from this device and the passphrase is needed again. The time of the last use is kept on this device only. */
+const IDLE_MS = 15 * 60 * 1000, ACT_KEY = 'altitude-money-active';
+let bootIdle = false, lastTouch = 0;
+function touchActive(force) {
+  const t = Date.now(); if (!force && t - lastTouch < 20000) return;
+  lastTouch = t; try { localStorage.setItem(ACT_KEY, String(t)); } catch (e) {}
+}
+function idleTooLong() { let t = 0; try { t = +localStorage.getItem(ACT_KEY) || 0; } catch (e) {} return t > 0 && Date.now() - t > IDLE_MS; }
+async function autoLock(known) {
+  if (M.phase !== 'ready' || !M.money || M.money.status().state !== 'open' || !(known || idleTooLong())) return;
+  try { await M.money.lock(); } catch (e) {}
+  M.msg = ''; refreshData(); if (sh.open) closeSheet(true);
+  render(H.state.money);
+}
 function init(host) {
   H = host;
+  bootIdle = idleTooLong();       // read before this visit's first tap counts as use
+  ['pointerdown', 'keydown'].forEach(t => document.addEventListener(t, () => touchActive(), { capture: true, passive: true }));
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState === 'hidden') { touchActive(true); return; }
+    await autoLock(); touchActive(true);
+  });
+  setInterval(() => { if (document.visibilityState === 'visible') autoLock(); }, 60000);
   document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && sh.open) { ev.preventDefault(); closeSheet(); } });
   let rt; window.addEventListener('resize', () => {
     clearTimeout(rt); rt = setTimeout(() => { const b = $('moChart'); if (H.state.money && b && Math.abs(b.clientWidth - M.drawn) > 2) drawCharts(); }, 150);

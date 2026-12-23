@@ -224,7 +224,7 @@ test.describe('locked states', () => {
     await page.getByRole('button', { name: 'Lock and security' }).click();
     await sheet(page).getByRole('button', { name: 'Lock Wealth on this device' }).click();
     await expect(page.getByRole('heading', { name: 'Wealth is locked on this device' })).toBeVisible();
-    await expect(page.getByText('Enter your passphrase. You only need to do this once on each device.')).toBeVisible();
+    await expect(page.getByText('Enter your passphrase. Wealth locks itself after 15 minutes away.')).toBeVisible();
     await expect(page.getByLabel('Passphrase', { exact: true })).toHaveAttribute('autocomplete', 'current-password');
     await unlock(page, 'wrong wrong wrong');
     await expect(page.getByText('That passphrase is not correct. Try again.')).toBeVisible();
@@ -845,5 +845,38 @@ test.describe('screenshots', () => {
       await page.getByRole('tab', { name: 'Property' }).click();
       await shot(page, 'mo-property-820-light.png');
     }
+  });
+});
+
+test.describe('safety over the years', () => {
+  test('Wealth locks itself after 15 minutes away, and the passphrase opens it again', async ({ page }) => {
+    await openMoneyWithData(page);
+    await page.evaluate(() => { localStorage.setItem('altitude-money-active', String(Date.now() - 16 * 60 * 1000)); document.dispatchEvent(new Event('visibilitychange')); });
+    await expect(page.getByText('Enter your passphrase. Wealth locks itself after 15 minutes away.')).toBeVisible();
+    await expect(page.locator('.mo-big')).toHaveCount(0);
+    await unlock(page);
+    await expect(page.locator('.mo-big')).toBeVisible();
+    await page.evaluate(() => { localStorage.setItem('altitude-money-active', String(Date.now() - 5 * 60 * 1000)); document.dispatchEvent(new Event('visibilitychange')); });
+    await page.waitForTimeout(300); await expect(page.locator('.mo-big')).toBeVisible();        // 5 minutes away: still open
+  });
+
+  test('a property typed month by month for 25 years is kept in parts and reads back whole', async ({ page }) => {
+    await openMoney(page); await setPassphrase(page);
+    const interest = Array.from({ length: 300 }, (_, i) => ({ month: (2000 + Math.floor(i / 12)) + '-' + String(i % 12 + 1).padStart(2, '0'), amount: 100000 }));
+    const loanBalances = interest.map((e, i) => ({ month: e.month, balance: 90000000 - i * 100000 }));
+    const data = { altitudeMoney: 1, data: { accounts: [{ id: 'f1', name: 'Pot', group: 'cash', grows: false, order: 0, closedFrom: '' }],
+      months: [{ id: monthAgo(0), balances: { f1: 100000 }, asOf: '', note: '' }],
+      properties: [{ id: 'h1', name: 'Old flat', price: 100000000, bookedOn: '1999-06-01', keysOn: '1999-12-01', keysExpected: '', values: [], loan: { ratePct: 3, termMonths: 300 }, loanBalances, interest, payFrom: '' }] } };
+    await page.getByRole('button', { name: 'Load figures from a file' }).click();
+    await sheet(page).locator('input[type=file]').setInputFiles({ name: 'f.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) });
+    await sheet(page).getByRole('button', { name: 'Load these figures' }).click(); await expect(sheet(page)).toBeHidden({ timeout: 30000 });
+    const ids = await page.evaluate(() => window.__money.list('properties').map(x => x.id));
+    expect(ids.filter(i => /^h1--y\d{4}$/.test(i)).length).toBeGreaterThan(5);
+    await page.getByRole('tab', { name: 'Property' }).click();
+    await expect(page.locator('.mo-step', { hasText: 'Loan interest' })).toContainText('$300,000');
+    await page.getByRole('tab', { name: 'Overview' }).click();
+    await page.getByRole('button', { name: 'Load figures from a file' }).click();      // loading the same file again: nothing to change
+    await sheet(page).locator('input[type=file]').setInputFiles({ name: 'f.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) });
+    await expect(sheet(page).getByText('Everything in this file is already here.')).toBeVisible();
   });
 });

@@ -1,4 +1,20 @@
-if ('serviceWorker' in navigator && !navigator.webdriver && location.protocol === 'https:') addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+/* Updates: the app looks for a new version each time it comes back to the screen (and hourly), not only on a fresh start.
+   When one has taken over, a bar offers to reload; nothing reloads by itself, so nothing being typed is lost. */
+if ('serviceWorker' in navigator && !navigator.webdriver && location.protocol === 'https:') {
+  const hadWorker = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadWorker) showUpdateBar(); });
+  addEventListener('load', () => navigator.serviceWorker.register('./sw.js').then(reg => {
+    const check = () => { reg.update().catch(() => {}); };
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+    setInterval(check, 60 * 60 * 1000);
+  }).catch(() => {}));
+}
+function showUpdateBar(){
+  const bar = document.getElementById('updBar'); if (!bar || !bar.hidden) return;
+  bar.hidden = false;
+  document.getElementById('updGo').addEventListener('click', () => location.reload());
+  document.getElementById('updLater').addEventListener('click', () => { bar.hidden = true; });
+}
 const NS = 'http://www.w3.org/2000/svg';
 const TYPES = {
   promotion:{label:'Promotion',icon:'up'},
@@ -1066,9 +1082,12 @@ function inspectBackup(data){
   const ids = arr => (arr || []).filter(x => x && typeof x === 'object' && typeof x.id === 'string' && ID_OK.test(x.id)).map(x => x.id);
   const evIds = ids(ev), phIds = ids(ph);
   const haveE = new Set(state.events.map(e => e.id)), haveP = new Set(state.photos.map(p => p.id));
-  const t = typeof data.exportedAt === 'string' ? new Date(data.exportedAt) : null;
+  const t = typeof data.exportedAt === 'string' ? new Date(data.exportedAt) : null, ok = t && isFinite(t.getTime());
+  let here = {}; try { here = state.db && typeof state.db.exportAll === 'function' ? state.db.exportAll() : {}; } catch (e) {}
+  const latest = [].concat(here.events || [], here.photos || []).reduce((m, x) => Math.max(m, typeof x.updatedAt === 'number' ? x.updatedAt : 0), 0);
+  const day = d => d.toLocaleDateString(undefined, {day:'numeric', month:'short', year:'numeric'});
   return {moments:evIds.length, photos:phIds.length, newMoments:evIds.filter(i => !haveE.has(i)).length, newPhotos:phIds.filter(i => !haveP.has(i)).length,
-    date: t && isFinite(t.getTime()) ? t.toLocaleDateString(undefined, {day:'numeric', month:'short', year:'numeric'}) : null};
+    date: ok ? day(t) : null, older: ok && latest > t.getTime() + 60000 ? day(new Date(latest)) : null};
 }
 async function chooseBackup(file){
   resetRestore(); setStatus('stBackMsg', '');
@@ -1082,6 +1101,8 @@ async function chooseBackup(file){
   $('stPrevNew').textContent = (info.newMoments || info.newPhotos)
     ? plural(info.newMoments, 'moment', 'moments') + ' and ' + plural(info.newPhotos, 'photo', 'photos') + ' in it are new compared with this device.'
     : 'Nothing in it is new compared with this device.';
+  $('stPrevOld').hidden = !info.older;
+  $('stPrevOld').textContent = info.older ? 'This backup is older than your latest change here, on ' + info.older + '. Replace everything would remove what you added or changed since.' : '';
   $('stPreview').hidden = false;
 }
 async function runRestore(mode){
@@ -1092,11 +1113,23 @@ async function runRestore(mode){
     return;
   }
   const data = stt.restore.data;
-  stt.busy = true; $('stMerge').disabled = true; $('stReplace').disabled = true; setStatus('stBackMsg', 'Restoring…', true);
+  stt.busy = true; $('stMerge').disabled = true; $('stReplace').disabled = true;
+  if (mode === 'replace') {
+    /* A copy of what is here now comes first, so a wrong file can be undone with Add to what I have, or Replace again. */
+    setStatus('stBackMsg', 'Saving a copy of what is here now…', true);
+    let r; try { r = await saveFile('altitude-before-restore-' + ymd() + '.json', new Blob([JSON.stringify(state.db.exportAll(), null, 2)], {type:'application/json'})); } catch (e) { r = 'failed'; }
+    if (r !== 'saved') {
+      stt.busy = false; $('stMerge').disabled = false; $('stReplace').disabled = false;
+      stt.confirmReplace = false; clearTimeout(stt.replaceT); $('stReplace').textContent = 'Replace everything';
+      setStatus('stBackMsg', 'Nothing was replaced. Altitude saves a copy of what is here now first. Tap Replace everything to try again.');
+      return;
+    }
+  }
+  setStatus('stBackMsg', 'Restoring…', true);
   try {
     const r = await state.db.importAll(data, {mode});
     resetRestore();
-    setStatus('stBackMsg', 'Restored. ' + plural(r && r.imported || 0, 'item', 'items') + ' imported, ' + (r && r.skipped || 0) + ' skipped.', true);
+    setStatus('stBackMsg', 'Restored. ' + plural(r && r.imported || 0, 'item', 'items') + ' imported, ' + (r && r.skipped || 0) + ' skipped.' + (mode === 'replace' ? ' The copy of what was here before is in your files.' : ''), true);
   } catch (e) {
     resetRestore();
     setStatus('stBackMsg', e && e.code === 'invalid' ? BAD_BACKUP : 'Could not restore that file. Nothing was changed.');

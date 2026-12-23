@@ -485,5 +485,54 @@
     });
   }
 
-  return { clean: clean, history: history, change: change, earnings: earnings, property: property, promotions: promotions, shape: shape };
+  /* ---------- a property kept in parts ----------
+     One encrypted record holds about 14 KB. A property typed month by month for many years outgrows it, so its oldest
+     years move into parts, one per year: properties/<id>--y<year>, {partOf, year, values, loanBalances, interest}.
+     joinProperties() puts them back together before clean(); splitProperty() is what a save writes. */
+  var SERIES = ['values', 'loanBalances', 'interest'], PART_RE = /^(.+)--y(\d{4})$/, PART_BUDGET = 9000;
+  function bytes(v) { var s = JSON.stringify(v); return typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(s).length : s.length * 3; }
+  function partOf(id) { var m = typeof id === 'string' ? PART_RE.exec(id) : null; return m ? m[1] : null; }
+  function joinProperties(list) {
+    if (!Array.isArray(list)) return [];
+    var mains = [], parts = {};
+    list.forEach(function (o) {
+      if (!isRec(o)) return;
+      var pid = partOf(o.id);
+      if (pid && o.partOf === pid) (parts[pid] = parts[pid] || []).push(o); else mains.push(o);
+    });
+    return mains.map(function (o) {
+      var ps = parts[o.id]; if (!ps) return o;
+      var out = Object.assign({}, o);
+      SERIES.forEach(function (k) {
+        var by = new Map();
+        ps.forEach(function (p) { if (Array.isArray(p[k])) p[k].forEach(function (e) { if (isRec(e) && typeof e.month === 'string') by.set(e.month, e); }); });
+        if (Array.isArray(o[k])) o[k].forEach(function (e) { if (isRec(e) && typeof e.month === 'string') by.set(e.month, e); });   // the main record wins
+        out[k] = Array.from(by.values()).sort(function (a, b) { return a.month < b.month ? -1 : a.month > b.month ? 1 : 0; });
+      });
+      return out;
+    });
+  }
+  /* -> {main, parts: [{id, data}]}. The main record keeps everything when it fits; otherwise whole years move out, oldest first. */
+  function splitProperty(id, data, budget) {
+    var max = budget || PART_BUDGET, main = Object.assign({}, data), parts = [];
+    delete main.id;
+    if (bytes(main) <= max) return { main: main, parts: parts };
+    var years = {};
+    SERIES.forEach(function (k) { (Array.isArray(main[k]) ? main[k] : []).forEach(function (e) { if (isRec(e) && typeof e.month === 'string') years[e.month.slice(0, 4)] = 1; }); });
+    var list = Object.keys(years).sort();
+    for (var i = 0; i < list.length && bytes(main) > max; i++) {
+      var y = list[i], part = { partOf: id, year: y };
+      SERIES.forEach(function (k) {
+        var all = Array.isArray(main[k]) ? main[k] : [];
+        part[k] = all.filter(function (e) { return isRec(e) && String(e.month).slice(0, 4) === y; });
+        main[k] = all.filter(function (e) { return !(isRec(e) && String(e.month).slice(0, 4) === y); });
+      });
+      parts.push({ id: id + '--y' + y, data: part });
+    }
+    if (bytes(main) > max || (parts.length && !ID_RE.test(parts[0].id))) { var e = new Error('This record is too large'); e.code = 'too_large'; throw e; }
+    return { main: main, parts: parts };
+  }
+
+  return { clean: clean, history: history, change: change, earnings: earnings, property: property, promotions: promotions, shape: shape,
+    joinProperties: joinProperties, splitProperty: splitProperty, partOf: partOf };
 });

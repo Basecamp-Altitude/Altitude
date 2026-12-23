@@ -68,6 +68,10 @@ Remote docs, local state and `importAll()` all go through the same check:
 - Unknown fields are kept if they are plain JSON (safe keys only, no `__proto__`, depth up to 4, strings up to 20,000 characters). A doc over 64 KB is dropped.
 - A `data.json` that is not valid JSON, is not an Altitude file, or has a newer `version` is **never overwritten**: sync stops with `remote_corrupt` or `remote_newer`.
 
+## What another version wrote
+
+An entry this version cannot read (too large, an unknown kind, past the entry cap) is written back exactly as it came, and so is one it reads only in part (a field longer than this version keeps). An entry edited here is written as this version has it, except that a newer write this version cannot read is never replaced. So a device on an older version never drops or shortens what a newer one wrote.
+
 ## The token
 
 It is stored only under `altitude-sync-token-v1`. It is not in `exportAll()`, `data.json`, the local document state or `status()`. Every request URL is `https://api.github.com/repos/<owner>/<repo>/…`, and the repo name is checked against a strict pattern. Browsers drop `Authorization` on a cross-origin redirect.

@@ -227,15 +227,20 @@
     if (!finiteNum(obj.version) || obj.version > FORMAT_VERSION) throw err('remote_newer', 'data.json was written by a newer version of Altitude');
     var entries = {}, n = 0;
     var docs = isPlain(obj.docs) ? obj.docs : {}, dels = isPlain(obj.deleted) ? obj.deleted : {};
+    /* What this version cannot read, or reads only in part (a newer version may allow more), is kept exactly as it came,
+       so writing the file back never drops or shortens it. raw: path -> entry as written; keep: entries not read at all. */
+    var raw = {}, keep = { docs: {}, deleted: {} };
     Object.keys(docs).forEach(function (p) {
-      if (n >= MAX_DOCS) return;
-      var e = cleanEntry(p, docs[p]); if (!e || e.x) return;
+      var e = n < MAX_DOCS ? cleanEntry(p, docs[p]) : null;
+      if (!e || e.x) { if (!own(dels, p) && okPath(p)) keep.docs[p] = docs[p]; return; }
       entries[p] = e; n++;
+      if (stable(e) !== stable(docs[p])) raw[p] = docs[p];
     });
     Object.keys(dels).forEach(function (p) {
-      if (n >= MAX_DOCS) return;
-      var e = cleanEntry(p, { u: dels[p], x: 1 }); if (!e) return;
+      var e = n < MAX_DOCS || entries[p] ? cleanEntry(p, { u: dels[p], x: 1 }) : null;
+      if (!e) { if (okPath(p) && !entries[p]) keep.deleted[p] = dels[p]; return; }
       if (!entries[p]) n++;
+      else delete raw[p];
       entries[p] = mergeEntry(entries[p], e);
     });
     var extra = {};
@@ -243,16 +248,28 @@
       if (['format', 'version', 'updatedAt', 'docs', 'deleted'].indexOf(k) >= 0 || !okField(k)) return;
       var c = cleanValue(obj[k], 1); if (c !== undefined) extra[k] = c;
     });
-    return { entries: entries, extra: extra };
+    return { entries: entries, extra: extra, raw: raw, keep: keep };
   }
-  function serialize(entries, extra, nowMs) {
+  // A key that is safe to write back into the file as it is.
+  function okPath(p) { return typeof p === 'string' && p.length <= 200 && /^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/.test(p) && p.indexOf('..') < 0; }
+  /* entries: what this device knows. remote (optional): the file it read, whose unread and partly read entries go back unchanged. */
+  function serialize(entries, extra, nowMs, remote) {
     var out = {};
     Object.keys(extra || {}).forEach(function (k) { out[k] = extra[k]; });
     out.format = FORMAT; out.version = FORMAT_VERSION; out.updatedAt = new Date(nowMs).toISOString();
     out.docs = {}; out.deleted = {};
-    Object.keys(entries).sort().forEach(function (p) {
+    var kd = remote && remote.keep ? remote.keep : { docs: {}, deleted: {} }, raw = remote && remote.raw || {}, R = remote && remote.entries || {};
+    var paths = Object.keys(entries);
+    Object.keys(kd.docs).concat(Object.keys(kd.deleted)).forEach(function (p) { if (!own(entries, p) && paths.indexOf(p) < 0) paths.push(p); });
+    paths.sort().forEach(function (p) {
       var e = entries[p];
+      var k = own(kd.docs, p) ? kd.docs[p] : null;
+      if (!e || (k && isPlain(k) && finiteNum(k.u) && k.u > e.u)) {        // a newer write this version cannot read is never replaced
+        if (k) out.docs[p] = k; else out.deleted[p] = kd.deleted[p];
+        return;
+      }
       if (e.x) out.deleted[p] = e.u;
+      else if (own(raw, p) && R[p] && sameEntry(e, R[p])) out.docs[p] = raw[p];      // untouched here: as the other version wrote it
       else out.docs[p] = e.r ? { u: e.u, r: e.r, d: e.d } : { u: e.u, d: e.d };
     });
     return JSON.stringify(out, null, 1) + '\n';
@@ -685,7 +702,7 @@
       var text;
       try { text = unutf8(b64ToBytes(typeof b64 === 'string' ? b64 : '')); } catch (e) { throw err('remote_corrupt', 'data.json could not be decoded'); }
       var parsed = parseRemote(text);
-      return { sha: j.sha, entries: parsed.entries, extra: parsed.extra };
+      return { sha: j.sha, entries: parsed.entries, extra: parsed.extra, raw: parsed.raw, keep: parsed.keep };
     }
     async function putFile(c, rel, bytes, sha, message, timeout) {
       var body = { message: message, content: bytesToB64(bytes), branch: branch };
@@ -748,7 +765,7 @@
       var colls = Object.keys(changed).filter(function (k) { return k !== RESERVED; });
       if (colls.length) notify(colls);
       var snapshot = Object.assign({}, next);
-      return { body: needPush ? serialize(snapshot, S.extra, env.now()) : null, entries: snapshot };
+      return { body: needPush ? serialize(snapshot, S.extra, env.now(), remote) : null, entries: snapshot };
     }
     async function markSynced(c, sha, R) {
       if (cfg !== c) return;
