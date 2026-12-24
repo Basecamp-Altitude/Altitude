@@ -380,6 +380,9 @@ function emptyChart(){
    year widths and the labels all come from evs. */
 /* On screen each year is at least this wide, scrolling sideways (the owner's choice, Dec 2026). A shared picture keeps the whole journey in one width. */
 const YEAR_PX = 180;
+/* A hint goes once the thing it explains has been done on this device. */
+const learned = k => { try { return localStorage.getItem('hintSeen-' + k) === '1'; } catch (e) { return false; } };
+const learn = k => { try { localStorage.setItem('hintSeen-' + k, '1'); } catch (e) {} };
 function drawChart(evs, o){
   const {cw, filter} = o, both = state.view === 'both';
   const selId = o.selId && evs.some(e => e.id === o.selId) ? o.selId : null;
@@ -450,11 +453,11 @@ function drawChart(evs, o){
   }).join('');
 
   const svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-label="${VIEWS[state.view].chart}. Each icon is a moment. Activate one to read its story."><defs><clipPath id="clUp"><rect x="0" y="0" width="${W}" height="${y0}"/></clipPath><clipPath id="clDn"><rect x="0" y="${y0}" width="${W}" height="${H-y0}"/></clipPath></defs>${bands}${grid}${axis}${areaSvg}${today}${guide}${extSvg}${curveSvg}${leaders}${lbls}${mk}</svg>`;
-  return {svg, W, H, xmap, scale, padL, lbls:placed.map(l => ({id:l.id, x1:l.r.x1, x2:l.r.x2, y1:l.r.y1, y2:l.r.y2}))};
+  return {svg, W, H, xmap, scale, padL, start, yearX:lay.yearX, line:extSvg + curveSvg, dots:evs.map(e => ({id:e.id, x:pos[e.id].x, y:pos[e.id].y})), nowX:xT, y0, lbls:placed.map(l => ({id:l.id, x1:l.r.x1, x2:l.r.x2, y1:l.r.y1, y2:l.r.y2}))};
 }
 function renderChart(){
   const el = $('chart'), evs = sorted(), hint = $('chartHint');
-  hint.hidden = true;
+  if (!state.loaded || state.error || !evs.length) hint.hidden = $('chartMap').hidden = true;
   if (!state.loaded) { el.replaceChildren(h('div', {class:'empty'}, 'Loading your journey…')); return; }
   if (state.error) { el.replaceChildren(h('div', {class:'empty'}, h('strong', null, 'The journey could not be loaded.'), ' Reload the page to try again.')); return; }
   if (!evs.length) { el.replaceChildren(emptyChart()); return; }
@@ -462,14 +465,57 @@ function renderChart(){
   const d = drawChart(evs, {cw, selId:state.selId, filter:state.filter, minPpy:YEAR_PX});
   state.xmap = d.xmap; state.lbls = d.lbls; state.padL = d.padL;
   el.innerHTML = d.svg;
-  hint.hidden = !(d.W > cw + 4);
+  hint.hidden = !(d.W > cw + 4) || learned('years');
+  drawMap(d, cw);
   const pin = $('chartPin'), sc0 = $('chartScroll'); pin.style.top = sc0.offsetTop + 'px'; pin.style.left = sc0.offsetLeft + 'px';
   pin.replaceChildren(...d.scale.map(([w, n, y]) => { const s = h('span', {class:'pin-l'}, w + ' ', h('b', null, n)); s.style.top = (y - 9) + 'px'; return s; }));
   chartEdges();
 }
+/* The whole journey in a strip under the chart. It has the same left-to-right scale as the chart, only smaller, so the
+   window on it is exactly the part of the chart in view. */
+function drawMap(d, cw){
+  const box = $('chartMap'), wide = d.W > cw + 4; box.hidden = !wide; state.map = null;
+  if (!wide) return;
+  const k = cw / d.W, dot = p => `M${p.x} ${p.y}h.01`, sel = d.dots.find(p => p.id === state.selId);
+  $('mapLine').innerHTML = `<svg viewBox="0 45 ${d.W} 400" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path class="map-zero" d="M0 ${d.y0}H${d.W}"/><path class="map-now" d="M${d.nowX} 45V445"/>${d.line}<path class="map-dot" d="${d.dots.map(dot).join('')}"/>${sel ? `<path class="map-dot on" d="${dot(sel)}"/>` : ''}</svg>`;
+  const n = d.yearX.length, step = Math.max(1, Math.ceil(46 / (cw / n)));
+  $('mapYears').replaceChildren(...d.yearX.map((x, i) => [x * k, d.start + i, i]).filter(([x, , i]) => i % step === 0 && x > 16 && x < cw - 16).map(([x, y]) => { const s = h('span', null, String(y)); s.style.left = x + 'px'; return s; }));
+  state.map = {k, start:d.start, yearX:d.yearX};
+  $('mapWin').style.width = cw * k + 'px';
+}
+function syncMap(){
+  const m = state.map; if (!m) return;
+  const sc = $('chartScroll'), l = sc.scrollLeft, r = $('mapRange');
+  $('mapWin').style.transform = 'translateX(' + l * m.k + 'px)';
+  r.max = String(sc.scrollWidth - sc.clientWidth); r.value = String(Math.round(l));
+  const at = x => { let i = 0; m.yearX.forEach((v, j) => { if (v <= x) i = j; }); return m.start + i; };
+  r.setAttribute('aria-valuetext', at(l) + ' to ' + at(l + sc.clientWidth));
+}
+function bindMap(){
+  const map = $('mapTrack'), sc = $('chartScroll'), r = $('mapRange'); let grab = null;
+  const to = ev => { const m = state.map; if (m) sc.scrollLeft = (ev.clientX - map.getBoundingClientRect().left - grab) / m.k; };
+  map.addEventListener('pointerdown', ev => {
+    if (ev.button || !state.map) return;
+    const w = sc.clientWidth * state.map.k, x = ev.clientX - map.getBoundingClientRect().left - sc.scrollLeft * state.map.k;
+    grab = x >= 0 && x <= w ? x : w / 2;   // on the window: hold it where it was touched; beside it: bring it here
+    ev.preventDefault(); try { map.setPointerCapture(ev.pointerId); } catch (e) {}
+    map.classList.add('drag'); to(ev); learn('years');
+  });
+  map.addEventListener('pointermove', ev => { if (grab !== null) to(ev); });
+  ['pointerup', 'pointercancel'].forEach(t => map.addEventListener(t, () => { grab = null; map.classList.remove('drag'); }));
+  r.addEventListener('input', () => { sc.scrollLeft = +r.value; learn('years'); });
+  r.addEventListener('keydown', ev => {   // a key press moves one year, not one pixel
+    const s = ev.key === 'ArrowLeft' || ev.key === 'ArrowDown' ? -1 : ev.key === 'ArrowRight' || ev.key === 'ArrowUp' ? 1 : 0; if (!s) return;
+    ev.preventDefault(); sc.scrollLeft += s * YEAR_PX; learn('years');
+  });
+  let own = false;   // the owner's own swipe or wheel, not the app moving to a moment
+  ['touchmove', 'wheel'].forEach(t => sc.addEventListener(t, () => { own = true; }, {passive:true}));
+  sc.addEventListener('scroll', () => { if (own) { own = false; learn('years'); } }, {passive:true});
+}
 /* The scale stays in view once its own labels scroll away, and the edges fade where there is more to see. */
 function chartEdges(){
   const sc = $('chartScroll'), max = sc.scrollWidth - sc.clientWidth, l = sc.scrollLeft;
+  syncMap();
   sc.classList.toggle('fl', l > 2); sc.classList.toggle('fr', l < max - 2);
   const pin = $('chartPin'), on = max > 4 && l > (state.padL || 92) - 30;
   pin.classList.toggle('on', on);
@@ -480,20 +526,21 @@ function chartEdges(){
     t.classList.toggle('off', b.x1 < l + 1 || b.x2 > l + sc.clientWidth - 1 || pins.some(p => b.x1 - l < p.x2 && b.y2 > p.y1 && b.y1 < p.y2));
   });
 }
-/* Centres a moment. Of the nearby positions that keep it and its own title whole, takes the one that cuts the fewest
+/* Centres a moment; when the chart opens, further right instead, so that the years before it show. Of the nearby positions that keep it and its own title whole, takes the one that cuts the fewest
    other titles at the edges, then the one closest to the centre. */
 function centerOn(id, behavior){
   const sc = $('chartScroll'), x = state.xmap[id];
   if (x == null) return;
   const cw = sc.clientWidth, max = Math.max(0, sc.scrollWidth - cw), fit = v => Math.min(max, Math.max(0, Math.round(v)));
-  const lb = state.lbls || [], own = lb.find(b => b.id === id), L0 = fit(x - cw/2);
+  const lb = state.lbls || [], own = lb.find(b => b.id === id), L0 = fit(x - cw * (behavior === 'auto' ? .7 : .5));
   const edge = (L, b) => [L + 2, L + cw - 2].some(e => b.x1 < e && b.x2 > e);
-  const ok = L => x >= L + 30 && x <= L + cw - 30 && (!own || (own.x1 >= L && own.x2 <= L + cw));
+  /* clear of the faded edges too, where there is room for that */
+  const ok = (L, m) => x >= L + 30 && x <= L + cw - 30 && (!own || (own.x1 >= L + (L > 2 ? m : 0) && own.x2 <= L + cw - (L < max - 2 ? m : 0)));
   const tries = new Set([L0]);
   lb.forEach(b => [b.x1 - 8, b.x2 + 8 - cw, b.x2 + 4, b.x1 - 4 - cw].forEach(v => tries.add(fit(v))));
-  if (own) { tries.add(fit(own.x1 - 8)); tries.add(fit(own.x2 + 8 - cw)); }
+  if (own) [8, 30].forEach(m => { tries.add(fit(own.x1 - m)); tries.add(fit(own.x2 + m - cw)); });
   let L = L0, best = Infinity;
-  tries.forEach(v => { if (!ok(v)) return; const s = lb.filter(b => edge(v, b)).length * 10000 + Math.abs(v - L0); if (s < best) { best = s; L = v; } });
+  [28, 0].forEach(m => { if (best === Infinity) tries.forEach(v => { if (!ok(v, m)) return; const s = lb.filter(b => edge(v, b)).length * 10000 + Math.abs(v - L0); if (s < best) { best = s; L = v; } }); });
   sc.scrollTo({left:L, behavior: behavior || (reduce() ? 'auto' : 'smooth')});
 }
 function select(id, opts){
@@ -1364,6 +1411,7 @@ function bindUndo(){
 function bind(){
   let edgeFrame = 0;   // once per frame, however fast the scroll events come
   $('chartScroll').addEventListener('scroll', () => { if (!edgeFrame) edgeFrame = requestAnimationFrame(() => { edgeFrame = 0; chartEdges(); }); }, {passive:true});
+  bindMap();
   const chart = $('chart');
   chart.addEventListener('click', ev => { const g = ev.target.closest && ev.target.closest('.mk'); if (g) select(g.getAttribute('data-id'), {reveal:true}); });
   chart.addEventListener('keydown', ev => { if (ev.key !== 'Enter' && ev.key !== ' ') return; const g = ev.target.closest && ev.target.closest('.mk'); if (g) { ev.preventDefault(); select(g.getAttribute('data-id'), {reveal:true}); } });

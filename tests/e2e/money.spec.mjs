@@ -590,6 +590,13 @@ test.describe('the four views', () => {
     await expect(page.getByRole('heading', { name: 'Bonuses' })).toBeVisible();
     const pay = page.locator('.mo-card').filter({ has: page.getByRole('heading', { name: 'Monthly base pay' }) }); await expect(pay.getByRole('button', { name: 'Add raise' })).toBeVisible(); await expect(page.getByRole('button', { name: 'Add raise' })).toHaveCount(1);
     await expect(page.locator('#moChart .mc-role-n')).toHaveText(['Analyst', 'Senior analyst']);
+    // a year without a bonus record is not a bonus of $0; past bars keep the colours of the key; every row says Edit
+    const y = +monthAgo(0).slice(0, 4), tiles = page.locator('.mo-tiles'), yearBar = n => page.locator('.mc-bar[data-year="' + n + '"]');
+    await expect(tiles).toContainText(y === 2025 ? '$15,000' : 'Not added yet'); await expect(tiles).not.toContainText('100');
+    await expect(pay.locator('.mo-pay-e')).toHaveText(['Edit', 'Edit']); await expect(page.locator('#money')).not.toContainText('Select a row');
+    expect(await page.locator('.mc-segs').evaluateAll(s => s.every(e => getComputedStyle(e).opacity === '1'))).toBe(true);
+    await expect(page.locator('.mo-cap')).toContainText('Select a year'); await yearBar(2023).locator('.mc-seg').first().click();
+    await expect(tiles).toContainText('None added'); await expect(page.locator('.mo-cap')).not.toContainText('Select a year'); await yearBar(y).locator('.mc-col').click({ position: { x: 5, y: 5 } });
     // bonuses look like the pay rows: bar, amount, change from the one before
     await page.evaluate(() => window.__money.set('bonuses/b2', { paidOn: '2026-03', amount: 1800000, kind: 'cash', note: '' }));
     const rows = page.locator('.mo-card').filter({ has: page.getByRole('heading', { name: 'Bonuses' }) }).locator('.mo-pay');
@@ -678,6 +685,7 @@ test.describe('what changed', () => {
     await sc.evaluate(e => { e.scrollLeft = 120; }); await page.waitForTimeout(100); const was = await place();
     await pick(page, 'Last month'); expect(Math.abs(await place() - was)).toBeLessThanOrEqual(2);      // choosing a month to compare with keeps the place
     await page.locator('#moChart svg.mc-svg').focus(); await page.keyboard.press('End'); expect(await place()).toBeLessThan(60);
+    await page.keyboard.press('Escape'); await expect(page.locator('#moReadout')).toContainText('Net worth'); await expect(page.locator('#moReadout')).not.toContainText('Swipe');   // used once: the latest month instead of the hint
     const bar = page.getByRole('slider', { name: 'Scroll through the months' }); await expect(bar).toBeVisible();
     await bar.evaluate(e => { e.value = '0'; e.dispatchEvent(new Event('input', { bubbles: true })); }); expect(await sc.evaluate(e => e.scrollLeft)).toBe(0);
     await expect(bar).toHaveAttribute('aria-valuetext', /^\w{3} \d{4} to \w{3} \d{4}$/);

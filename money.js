@@ -598,8 +598,9 @@ function readoutRows(el, title, rows) {
 const changeText = (d, from) => d === 0 ? 'No change' : (d > 0 ? '+' : '\u2212') + usd(Math.abs(d)) + (from > 0 ? ' (' + signed(d / from * 100) + ')' : '');
 function overviewReadout(months, i) {
   const el = $('moReadout'); if (!el) return;
-  if (i == null) { el.style.minHeight = el.offsetHeight + 'px'; el.replaceChildren(h('p', { class: 'muted' }, hint())); return; }   // keep the height: what is below must not jump from under the pointer
-  const m = months[i]; if (!m) return;
+  if (i == null) el.style.minHeight = el.offsetHeight + 'px';   // keep the height: what is below must not jump from under the pointer
+  if (i == null && !learned('figures')) { el.replaceChildren(h('p', { class: 'muted' }, hint())); return; }
+  const m = months[i == null ? months.length - 1 : i]; if (!m) return;   // at rest: the hint until it has been used, then the latest month
   const row = M.hist.find(r => r.month === m.month), was = row && row.recorded ? prevOf(row) : null;
   if (row && row.recorded) readoutRows(el, monthLabel(m.month), [['Cash', usd(row.groups.cash)], ['Investments', usd(row.groups.investments)], ['CPF', usd(row.groups.cpf)]].concat(row.reserved ? [['Set aside', usd(row.reserved)]] : [], row.property ? [['Home', usd(row.property)]] : [], [['Net worth', usd(row.total)]], was ? [['Change', changeText(row.total - was.total, was.total) + ' from ' + monthLabel(was.month)]] : []));
   else el.replaceChildren(h('p', { class: 'mo-ro-t' }, monthLabel(m.month)), h('p', { class: 'muted' }, 'No figures were recorded for this month.'));
@@ -652,13 +653,17 @@ function interestRow(p, r) {
     h('button', { type: 'button', class: 'btn small quiet', 'aria-label': (some ? 'Edit' : 'Add') + ' loan interest', onclick: () => openSeriesForm(p.id, 'interest') }, some ? 'Edit' : 'Add'));
 }
 
+/* A hint goes once the thing it explains has been done on this device. Nothing but a mark is kept. */
+const learned = k => { try { return localStorage.getItem('hintSeen-' + k) === '1'; } catch (e) { return false; } };
+const learn = k => { try { localStorage.setItem('hintSeen-' + k, '1'); } catch (e) {} };
+
 /* Salary */
 /* A row with its bar: a raise or a bonus. The bar is the share of the largest amount in the list. */
 function payRow(o) {
   const bar = h('span', { class: 'mo-pay-bar' + (o.now ? ' now' : '') }); bar.style.width = (o.top ? o.amount / o.top * 100 : 0).toFixed(1) + '%';
   return h('li', null, h('button', { type: 'button', class: 'mo-pay', 'aria-label': o.say + (o.pct ? ', ' + (o.pct > 0 ? 'up ' : 'down ') + Math.abs(o.pct) + '%' : ''), onclick: o.open },
     h('span', { class: 'mo-pay-t' }, h('b', null, o.name), h('span', { class: 'muted mo-sub-t' }, o.sub)),
-    h('span', { class: 'mo-pay-track' }, bar), h('span', { class: 'mo-num' }, usd(o.amount)), h('span', { class: 'mo-pay-c' }, pctChip(o.pct, 'Start'))));
+    h('span', { class: 'mo-pay-track' }, bar), h('span', { class: 'mo-num' }, usd(o.amount)), h('span', { class: 'mo-pay-c' }, pctChip(o.pct, 'Start')), h('span', { class: 'mo-pay-e', 'aria-hidden': 'true' }, 'Edit')));
 }
 function viewSalary() {
   const out = h('div', { class: 'mo-view' }), e = calc().earnings(M.data, M.now), ys = e.years;
@@ -668,16 +673,19 @@ function viewSalary() {
   }
   const y = ys.find(x => x.year === M.year) || ys[ys.length - 1], bonus = y.bonusCash + y.bonusShares, ongoing = y.partial && y.year === +M.now.slice(0, 4);
   const before = ys.find(x => x.year === y.year - 1), none = y.partial ? (ongoing ? 'So far this year' : 'Part year') : before && before.partial ? 'First full year' : 'First year';
+  /* a year without a bonus record is a gap in the figures, not a bonus of nothing */
+  const noBonus = !bonus && !M.data.bonuses.some(b => b.paidOn.slice(0, 4) === String(y.year) && b.paidOn <= M.now), had = before && before.bonusCash + before.bonusShares > 0;
+  const bonusTile = noBonus ? h('div', { class: 'mo-tile' }, h('span', { class: 'mo-stat-l' }, 'Bonus'), h('span', { class: 'mo-none' }, y === ys[ys.length - 1] ? 'Not added yet' : 'None added'))
+    : null;
   const tile = (label, value, p, word) => h('div', { class: 'mo-tile' }, h('span', { class: 'mo-stat-l' }, label), h('span', { class: 'mo-stat-v' }, usd(value)), value || p != null ? pctChip(p, word) : null);
-  out.append(card(headline('Total pay, ' + y.year, usd(y.total), pctChip(y.changePct, none), y.changePct == null ? null : h('span', { class: 'mo-vs' }, 'compared with ' + (y.year - 1))),
-    h('div', { class: 'mo-tiles' }, tile('Base pay', y.base, y.baseChangePct, none), tile(y.bonusShares ? 'Bonus, cash and shares' : 'Bonus', bonus, y.bonusChangePct, y.changePct != null ? 'First bonus' : none)),
+  out.append(card(headline('Total pay, ' + y.year, usd(y.total), pctChip(y.changePct, none), y.changePct == null ? null : h('span', { class: 'mo-vs' }, 'compared with ' + (y.year - 1) + (noBonus && had ? '. No bonus added for ' + y.year + '.' : ''))),
+    h('div', { class: 'mo-tiles' }, tile('Base pay', y.base, y.baseChangePct, none), bonusTile || tile(y.bonusShares ? 'Bonus, cash and shares' : 'Bonus', bonus, y.bonusChangePct, y.changePct != null ? 'First bonus' : none)),
     h('div', { class: 'mo-chart', id: 'moChart' }),
-    h('p', { class: 'sec-note mo-cap' }, 'Select a year to compare it with the year before. The percentage above each bar is the change in total pay.' + (e.steps.some(s => s.title) ? ' The arrows show your role at the time.' : '') + (ys.some(x => x.partial) ? ' Part year: not all twelve months are included.' : '')),
+    h('p', { class: 'sec-note mo-cap' }, (learned('year') ? '' : 'Select a year to compare it with the year before. ') + 'The percentage above each bar is the change in total pay.' + (e.steps.some(s => s.title) ? ' The arrows show your role at the time.' : '') + (ys.some(x => x.partial) ? ' Part year: not all twelve months are included.' : '')),
     tableToggle('salary', () => mc().table({ kind: 'salary', earnings: e }))));
   const steps = e.steps.slice().reverse(), top = steps.reduce((a, s) => Math.max(a, s.monthly), 0);
   const plan = promotionPlan(), todo = plan.filter(x => x.todo);
   out.append(card(secHead('Monthly base pay', btn(steps.length ? 'Add raise' : 'Add pay', () => openSalaryForm(), 'small quiet')),
-    steps.length ? h('p', { class: 'sec-note' }, 'Select a row to edit it.') : null,
     steps.length ? h('ul', { class: 'mo-pays' }, steps.map((s, i) => payRow({ name: s.title || 'Pay', sub: 'from ' + monthLabel(s.from), amount: s.monthly, top, now: !i, pct: s.changePct,
       say: 'Edit pay from ' + monthLabel(s.from) + ': ' + (s.title || 'Pay') + ', ' + usd(s.monthly) + ' a month', open: () => openSalaryForm(M.data.salary.filter(x => x.from === s.from).pop().id) }))) : h('p', { class: 'muted' }, 'No pay added.'),
     steps.length > 1 ? h('div', { class: 'sheet-actions' }, btn('Change raise months', () => openRaiseMonths(), 'small'),
@@ -686,7 +694,7 @@ function viewSalary() {
   const bon = M.data.bonuses.slice().sort((a, b) => a.paidOn < b.paidOn ? 1 : -1), most = bon.reduce((a, b) => Math.max(a, b.amount), 0);
   const gain = (b, i) => { const p = bon.slice(i + 1).find(x => x.kind === b.kind); return p && p.amount > 0 ? Math.round((b.amount - p.amount) / p.amount * 1000) / 10 : null; };
   out.append(card(secHead('Bonuses', btn('Add bonus', () => openBonusForm(), 'small quiet')),
-    bon.length ? h('p', { class: 'sec-note' }, 'Select a row to edit it. Each bonus is compared with the one before it.') : null,
+    bon.length ? h('p', { class: 'sec-note' }, 'Each bonus is compared with the one before it.') : null,
     bon.length ? h('ul', { class: 'mo-pays' }, bon.map((b, i) => payRow({ name: monthLabel(b.paidOn), sub: b.kind === 'shares' ? 'Shares' : 'Cash', amount: b.amount, top: most, now: !i, pct: gain(b, i),
       say: 'Edit bonus from ' + monthLabel(b.paidOn) + (b.kind === 'shares' ? ', in shares' : '') + ': ' + usd(b.amount), open: () => openBonusForm(b.id) }))) : h('p', { class: 'muted' }, 'No bonuses added.')));
   return out;
@@ -728,6 +736,7 @@ function drawCharts() {
       if (bar) bar.sync();
       overviewReadout(res.months, null); $('moReadout').style.minHeight = '';
       if (svg) M.detach = mc().attachReadout(svg, { months: res.months, onMove: i => {
+        if (i != null) learn('figures');
         overviewReadout(res.months, i);
         const x = i == null ? null : res.months[i].x;   // arrow keys: bring the month into view
         if (x != null && (x < sc.scrollLeft + 20 || x > sc.scrollLeft + sc.clientWidth - 20)) sc.scrollLeft = x - sc.clientWidth / 2;
@@ -736,7 +745,7 @@ function drawCharts() {
     } else if (M.sub === 'salary') {
       const e = calc().earnings(M.data, M.now), ys = e.years, res = mc().salary({ earnings: e, width: w, selected: M.year == null && ys.length ? ys[ys.length - 1].year : M.year });
       box.innerHTML = res.svg;
-      const pick = year => { M.year = year; render(true); const g = document.querySelector('#moChart .mc-sel'); if (g) g.focus(); };
+      const pick = year => { learn('year'); M.year = year; render(true); const g = document.querySelector('#moChart .mc-sel'); if (g) g.focus(); };
       const barOf = ev => ev.target.closest && ev.target.closest('.mc-bar');
       box.onclick = ev => { const g = barOf(ev); if (g) pick(+g.getAttribute('data-year')); };
       box.onkeydown = ev => {

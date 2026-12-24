@@ -58,3 +58,39 @@ test('each year gets at least 180 px on screen and the chart scrolls sideways', 
   expect(await page.locator('#chartScroll').evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
   await expect(page.locator('#chartHint')).toBeVisible();
 });
+
+test.describe('the strip with the whole journey', () => {
+  const at = page => page.evaluate(() => { const s = document.getElementById('chartScroll'), w = document.getElementById('mapWin').getBoundingClientRect(), t = document.getElementById('mapTrack').getBoundingClientRect(); return { l: s.scrollLeft / s.scrollWidth, r: (s.scrollLeft + s.clientWidth) / s.scrollWidth, wl: (w.left - t.left) / t.width, wr: (w.right - t.left) / t.width }; });
+  const same = async page => { await page.waitForTimeout(80); const p = await at(page); expect(Math.abs(p.l - p.wl)).toBeLessThan(.01); expect(Math.abs(p.r - p.wr)).toBeLessThan(.01); return p; };
+  test('the box is exactly the part in view, and dragging or tapping moves the chart', async ({ page }) => {
+    await openApp(page, '#career'); await same(page);
+    const track = page.locator('#mapTrack'); await track.scrollIntoViewIfNeeded(); const b = await track.boundingBox(), y = b.y + b.height / 2;
+    await page.mouse.click(b.x + 4, y); expect((await same(page)).l).toBe(0);
+    await page.mouse.move(b.x + 20, y); await page.mouse.down(); await page.mouse.move(b.x + 60, y, { steps: 3 }); await page.mouse.up();
+    expect(Math.abs((await same(page)).l * b.width - 40)).toBeLessThan(3);                                       // the box follows the finger one to one
+    await page.mouse.move(b.x + 200, y); const still = (await at(page)).l; expect((await at(page)).l).toBe(still);   // let go: it stays
+    await page.reload(); await expect(page.locator('#chartMap')).toBeVisible(); await expect(page.locator('#chartHint')).toBeHidden();   // the hint has done its work
+  });
+  test('works with the keyboard, says the years, and shows every moment', async ({ page }) => {
+    await openApp(page, '#career');
+    const bar = page.getByRole('slider', { name: 'Move through the years' });
+    await expect(bar).toHaveAttribute('aria-valuetext', /^\d{4} to \d{4}$/);
+    const was = (await same(page)).l; await bar.focus(); await page.keyboard.press('ArrowLeft'); expect((await same(page)).l).toBeLessThan(was);
+    expect(await page.locator('#mapLine .map-dot').first().evaluate(e => e.getAttribute('d').split('M').length - 1)).toBe(await page.locator('#chart .mk').count());
+    expect(await page.locator('#mapYears span').evaluateAll(s => { const r = s.map(x => x.getBoundingClientRect()); return r.every((x, i) => !i || x.left > r[i - 1].right); })).toBe(true);
+  });
+  test('opens with the past in view, and the first moment clear of the faded edge', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 }); await openApp(page, '#career');
+    const p = await page.evaluate(() => { const r = document.getElementById('chartScroll').getBoundingClientRect(), m = document.querySelector('#chart .mk.sel .dot').getBoundingClientRect(), t = document.querySelector('#chart text.lbl.sel').getBoundingClientRect(); return { x: (m.left + m.width / 2 - r.left) / r.width, l: t.left - r.left, r: r.right - t.right }; });
+    expect(p.x).toBeGreaterThan(.55); expect(p.l).toBeGreaterThan(24); expect(p.r).toBeGreaterThan(24);
+  });
+});
+
+test('Add moment keeps Save in view', async ({ page }) => {
+  await openApp(page, '#career'); await page.locator('#btnAdd').click();
+  for (const [width, height] of [[1180, 820], [390, 700]]) {
+    await page.setViewportSize({ width, height }); await page.locator('#editor').evaluate(e => { e.scrollTop = 0; }); await expect(page.locator('#edSave')).toBeInViewport({ ratio: 1 });
+    await page.locator('#editor').evaluate(e => { e.scrollTop = e.scrollHeight; }); await expect(page.locator('#edSave')).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.getElementById('edStatus').getBoundingClientRect().bottom <= document.querySelector('#editor .sheet-actions').getBoundingClientRect().top + 1)).toBe(true);
+  }
+});

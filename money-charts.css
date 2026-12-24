@@ -64,10 +64,8 @@
 .mc-b-cash{fill:var(--m-save-2);stroke:none}
 .mc-bar{cursor:pointer;outline:none}
 .mc-col{fill:transparent}
-.mc-bar:hover .mc-col{fill:var(--band,#EFF2F6)}
+.mc-bar:hover .mc-col,.mc-sel .mc-col{fill:var(--band,#EFF2F6)}
 .mc-bar:focus-visible .mc-col{stroke:var(--focus,#1D4ED8);stroke-width:2}
-.mc-segs{opacity:.5}
-.mc-sel .mc-segs,.mc-bar:hover .mc-segs{opacity:1}
 .mc-b-shares{stroke:var(--m-save);stroke-width:1}
 .mc-hatch-bg{fill:var(--m-save-2)}
 .mc-hatch-line{stroke:var(--m-save);stroke-width:2}

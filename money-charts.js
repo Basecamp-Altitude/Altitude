@@ -220,9 +220,18 @@
       boxes.push(b);
       texts += '<text class="mc-val mc-halo ' + cls + '" font-size="12" x="' + N(x) + '" y="' + N(y) + '" text-anchor="middle" data-x0="' + N(b.x0) + '" data-x1="' + N(b.x1) + '" data-y0="' + N(b.y0) + '" data-y1="' + N(b.y1) + '">' + esc(t) + '</text>';
     }
+    /* does the net worth line run through these words? */
+    function crossed(b) {
+      return runs.some(function (run) { return run.some(function (c, k) {
+        var a = run[k - 1]; if (!a || c.x < b.x0 || a.x > b.x1) return false;
+        for (var s = 0; s <= 24; s++) { var x = a.x + (c.x - a.x) * s / 24, y = a.yt + (c.yt - a.yt) * s / 24; if (x > b.x0 + 2 && x < b.x1 - 2 && y > b.y0 + 2 && y < b.y1 - 2) return true; }
+        return false;
+      }); });
+    }
     pts.forEach(function (p) {
       var up = p.yt <= p.yc;                                                   // a loan above the home's value puts the net worth line below
-      label(p, p.r.top, up ? p.yt - 11 : p.yt + 20, 'mc-v-net');
+      var w = tw(total(p.r.top), 12), under = !p.home && crossed(box(p.x, p.yt - 11, w)) && !crossed(box(p.x, p.yt + 20, w));   // a steep line: the free side
+      label(p, p.r.top, up && !under ? p.yt - 11 : p.yt + 20, 'mc-v-net');
       if (p.home) label(p, p.r.cash, up ? p.yc + 20 : p.yc - 11, 'mc-v-cash');
       if (p.home) dots += '<circle class="mc-t-cash-dot" cx="' + N(p.x) + '" cy="' + N(p.yc) + '" r="4"/>';
       dots += '<circle class="mc-t-net-dot' + (p.i === hEnd ? ' mc-dot-last' : '') + '" cx="' + N(p.x) + '" cy="' + N(p.yt) + '" r="4.5"/>';
