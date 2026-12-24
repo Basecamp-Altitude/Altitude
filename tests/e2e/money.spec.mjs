@@ -529,13 +529,21 @@ test.describe('the four views', () => {
     await expect(page.locator('#moChart g.mc-d')).toHaveCount(5);   // six months, five changes
     await page.locator('#moChart svg.mc-svg').focus(); await page.keyboard.press('End');
     for (const x of ['Cash', 'Investments', 'CPF']) await expect(page.locator('#moReadout dt').getByText(x, { exact: true })).toBeVisible();
-    for (const x of ['Cash savings', 'Investments', 'CPF', 'Home']) await expect(page.locator('.mc-mix').getByText(x, { exact: true })).toBeVisible();
+    for (const x of ['Cash savings', 'Investments', 'CPF', 'Home']) await expect(page.locator('.mo-parts').getByText(x, { exact: true })).toBeVisible();
     await expect(page.locator('#moReadout')).toContainText('Change'); await expect(page.locator('#moReadout')).toContainText('+$3,000');
     await expect(page.getByText(/forecast|growth rate/i)).toHaveCount(0);
     await page.getByRole('button', { name: 'Show as table' }).click();
     await expect(page.locator('.mc-table').first()).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Accounts' })).toBeVisible();
-    await expect(page.locator('.mo-group-h')).toHaveText(['Cash', 'Investments', 'CPF', 'Set aside for property']);   // names only, no unexplained figures
+    // one list: each group with its share, amount and change; a group with more than one account opens with a tap
+    await expect(page.locator('.mo-part-n b')).toHaveText(['Cash savings', 'Investments', 'CPF', 'Set aside for property', 'Home']);
+    await expect(page.locator('button.mo-part')).toHaveCount(0);                                                       // one account each: nothing to open
+    await page.evaluate(async ([a, b]) => { const m = window.__money; await m.set('accounts/a5', { name: 'Index fund', group: 'investments', grows: false, order: 15, closedFrom: '' }); for (const [id, v] of [[a, 500000], [b, 480000]]) { const { id: _, ...x } = m.list('months').find(q => q.id === id); await m.set('months/' + id, { ...x, balances: { ...x.balances, a5: v } }); } }, [monthAgo(1), monthAgo(0)]);
+    const inv = page.getByRole('button', { name: /^Investments/ }), box = page.locator('#moPart-investments');
+    await expect(inv).toContainText('$58,500'); await expect(inv).toContainText('$800'); await expect(box).toBeHidden();
+    await inv.focus(); await page.keyboard.press('Enter'); await expect(inv).toHaveAttribute('aria-expanded', 'true');
+    await expect(box.locator('li')).toHaveCount(2); await expect(box.locator('li').last()).toContainText('Index fund'); await expect(box.locator('.mo-chip.dn')).toContainText('$200');
+    await page.getByRole('button', { name: 'Since start' }).click(); await expect(box).toBeVisible(); await expect(page.locator('.mo-two')).toContainText('Arrows show the change from ');   // stays open when the page is drawn again
+    await inv.click(); await expect(box).toBeHidden(); expect(await noSideways(page)).toBe(true);
     // an account that went up has the same green arrow as the months under the graph
     const paint = (sel, prop) => page.locator(sel).first().evaluate((e, k) => getComputedStyle(e)[k], prop);
     expect(await paint('.mo-chg .mo-chip.up svg', 'color')).toBe(await paint('#moChart .mc-d-up path', 'fill'));
@@ -615,7 +623,7 @@ test.describe('units, raise months and promotions', () => {
   const money = (page, c) => page.evaluate(x => window.__money.list(x), c);
   test('units held are kept with the month, filled in, checked, and shown with the change', async ({ page }) => {
     await openMoneyWithData(page);
-    const box = sheet(page), add = box.getByRole('button', { name: 'Add units held in Brokerage' }), account = page.locator('.mo-list li').filter({ hasText: 'Brokerage' });
+    const box = sheet(page), add = box.getByRole('button', { name: 'Add units held in Brokerage' }), account = page.locator('.mo-parts>li').filter({ hasText: 'Investments' });
     await page.evaluate(async id => { const { id: _, ...m } = window.__money.list('months').find(x => x.id === id); await window.__money.set('months/' + id, { ...m, holdings: { a2: [{ name: 'World fund', units: 100 }] } }); }, monthAgo(1));
     await page.getByRole('button', { name: 'Update balances' }).click();
     await expect(box.getByRole('button', { name: /^Add units held/ })).toHaveCount(1);        // investments only
@@ -626,6 +634,7 @@ test.describe('units, raise months and promotions', () => {
     await page.evaluate(() => window.__money.set('bonuses/zz', { paidOn: '2025-04', amount: 100, kind: 'cash', note: '' }));
     await expect(box.getByPlaceholder('Units')).toHaveValue('1,120.5');                        // new data arriving does not lose what was typed
     await box.getByRole('button', { name: 'Save' }).click(); await expect(box).toBeHidden();
+    await account.getByRole('button').click(); await expect(account.locator('.mo-part-in')).toBeVisible(); await expect(account.locator('.mo-part-in')).toContainText('Brokerage');
     await expect(account).toContainText('World fund: 1,120.5 units (+1,020.5)'); await expect(account).toContainText('$53,700');
     expect((await money(page, 'months')).find(m => m.id === monthAgo(0)).holdings).toEqual({ a2: [{ name: 'World fund', units: 1120.5 }] });
     await page.getByRole('button', { name: 'Update balances' }).click(); await expect(box.getByPlaceholder('Units')).toHaveValue('1,120.5');

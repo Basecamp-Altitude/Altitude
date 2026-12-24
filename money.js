@@ -23,7 +23,7 @@ const SUBS = [['overview', 'Overview'], ['property', 'Property'], ['salary', 'Sa
 let H = null;
 const M = {
   money: null, phase: 'idle', sub: 'overview', scroll: 0, cmp: 'prev', year: null, data: null, hist: [], status: null, skipped: 0, fail: false,
-  now: '', busy: false, msg: '', table: {}, detach: null, lastKey: '', hiddenMem: false, unsub: null, readout: null, drawn: 0
+  now: '', busy: false, msg: '', table: {}, open: {}, detach: null, lastKey: '', hiddenMem: false, unsub: null, readout: null, drawn: 0
 };
 const h = (...a) => H.h(...a);
 const icon = (n, s) => H.icon(n, s);
@@ -557,8 +557,7 @@ function viewOverview() {
     h('div', { class: 'mo-chart', id: 'moChart' }), h('div', { class: 'mo-readout', id: 'moReadout' }, h('p', { class: 'muted' }, HINT)),
     gaps ? h('p', { class: 'sec-note' }, plural(gaps, 'month has', 'months have') + ' no figures. A change in grey is since the last month that has some.') : null,
     tableToggle('overview', () => mc().table({ kind: 'overview', history: M.hist }))));
-  const mixBox = h('div', { class: 'mo-bar' }); mixBox.innerHTML = mc().mix(last);
-  out.append(h('div', { class: 'mo-two' }, h('div', { class: 'mo-col' }, card(secHead('What it is made of'), mixBox), monthsBlock()), accountsBlock(last, prevOf(last))));
+  out.append(h('div', { class: 'mo-two' }, madeOfBlock(last, prevOf(last)), monthsBlock()));
   return out;
 }
 const units = n => n.toLocaleString('en-US', { maximumFractionDigits: 8 });
@@ -570,19 +569,25 @@ function holdingLines(a, last, base) {
     return h('span', { class: 'muted mo-sub-t' }, (x.name ? x.name + ': ' : '') + units(x.units) + (x.units === 1 ? ' unit' : ' units') + (d ? ' (' + (d > 0 ? '+' : '\u2212') + units(Math.abs(d)) + ')' : ''));
   });
 }
-function accountsBlock(last, base) {
-  const sec = card(secHead('Accounts', btn('Manage', () => openAccountsList(), 'small quiet')), base ? h('p', { class: 'sec-note' }, 'Arrows show the change from ' + monthLabel(base.month) + '.') : null);
-  GROUPS.forEach(([g, label]) => {
-    const list = M.data.accounts.filter(a => a.group === g && isOpenIn(a, last.month) && last.byAccount && Object.prototype.hasOwnProperty.call(last.byAccount, a.id)).sort(byOrder);
-    if (!list.length) return;
-    sec.append(h('div', { class: 'mo-group' }, h('h3', { class: 'mo-group-h' }, label),
-      h('ul', { class: 'mo-list' }, list.map(a => {
-        const now = last.byAccount[a.id], was = base && base.byAccount ? base.byAccount[a.id] : null, d = was == null ? null : now - was;
-        return h('li', null, h('span', { class: 'mo-li-name' }, a.name, holdingLines(a, last, base)), h('span', { class: 'mo-num' }, usd(now)),
-          h('span', { class: 'mo-chg' }, d == null ? chip(0, base ? 'New' : '', 'plain') : d === 0 ? chip(0, 'No change', 'plain') : chip(d, usd(Math.abs(d)), 'plain')));
-      }))));
+/* What net worth is made of: a row for each group with its share and its change; the accounts inside open with a tap. */
+function madeOfBlock(last, base) {
+  const partOf = (r, k) => (k === 'reserved' || k === 'property' ? r[k] : r.groups && r.groups[k]) || 0;
+  const change = (d, fresh) => h('span', { class: 'mo-chg' }, !base ? null : fresh ? chip(0, 'New', 'plain') : flat(d) ? chip(0, 'No change', 'plain') : chip(d, usd(Math.abs(d)), 'plain'));
+  const rows = mc().parts(last).map(p => {
+    const list = M.data.accounts.filter(a => a.group === p.key && isOpenIn(a, last.month) && last.byAccount && Object.prototype.hasOwnProperty.call(last.byAccount, a.id)).sort(byOrder)
+      .map(a => { const now = last.byAccount[a.id], was = base && base.byAccount ? base.byAccount[a.id] : null; return { a, now, was, held: holdingLines(a, last, base) }; });
+    if (!p.v && !list.length) return null;
+    const more = list.length > 1 || list.some(x => x.held.length), id = 'moPart-' + p.key, open = more && !!M.open[p.key];
+    const bar = h('span', { class: 'mo-part-bar' }, h('i')); bar.firstChild.style.width = p.width + '%';
+    const line = [h('span', { class: 'mo-part-n' }, h('b', null, p.label), p.share ? h('span', { class: 'mo-part-s' }, p.share) : null), h('span', { class: 'mo-num' }, usd(p.v)),
+      change(base ? p.v - partOf(base, p.key) : 0, list.length > 0 && list.every(x => x.was == null)), h('span', { class: 'mo-part-v', 'aria-hidden': 'true' }), p.share ? bar : null];
+    const inside = more ? h('ul', { class: 'mo-part-in', id, hidden: open ? null : '' }, list.map(x => h('li', null, h('span', { class: 'mo-li-name' }, x.a.name, x.held), h('span', { class: 'mo-num' }, usd(x.now)), change(x.now - x.was, x.was == null)))) : null;
+    return h('li', null, more ? h('button', { type: 'button', class: 'mo-part', 'aria-expanded': String(open), 'aria-controls': id, onclick: ev => {
+      const on = !M.open[p.key]; M.open[p.key] = on; inside.hidden = !on; ev.currentTarget.setAttribute('aria-expanded', String(on));
+    } }, line) : h('div', { class: 'mo-part' }, line), inside);
   });
-  return sec;
+  return card(secHead('What it is made of', btn('Manage', () => openAccountsList(), 'small quiet')), base ? h('p', { class: 'sec-note' }, 'Arrows show the change from ' + monthLabel(base.month) + '.') : null,
+    h('ul', { class: 'mo-parts' }, rows));
 }
 function monthsBlock() {
   const list = recorded().slice().reverse(), many = list.length > 4 && !M.allMonths, shown = many ? list.slice(0, 4) : list;

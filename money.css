@@ -54,7 +54,6 @@ body.mo-on section[aria-labelledby="chartH"]{display:none!important}
 .mo-chip.plain.up svg{color:var(--good)}
 .mo-chip.plain.dn svg{color:var(--down)}
 .mo-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
-.mo-col{display:flex;flex-direction:column;gap:16px;min-width:0}
 @media (max-width:760px){.mo-two{grid-template-columns:minmax(0,1fr)}}
 .mo-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .mo-tile{display:flex;flex-direction:column;gap:4px;padding:14px 16px;border-radius:12px;background:var(--bg);min-width:0}
@@ -88,6 +87,27 @@ body.mo-on section[aria-labelledby="chartH"]{display:none!important}
 .mo-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
 .mo-list li{display:flex;align-items:center;gap:10px;min-height:52px;padding:6px 0;border-bottom:1px solid var(--line)}
 .mo-list li:last-child{border-bottom:0}
+/* what net worth is made of: name and share, amount, change, and an arrow where there are accounts to open; a bar under them */
+.mo-parts,.mo-part-in{list-style:none;margin:0;padding:0}
+.mo-parts>li{border-bottom:1px solid var(--line)}
+.mo-parts>li:last-child{border-bottom:0}
+.mo-part,.mo-part-in li{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(92px,auto) 14px;gap:8px 12px;align-items:center}
+.mo-part{width:100%;min-height:64px;padding:12px 0;border:0;background:transparent;color:inherit;font:inherit;text-align:left}
+button.mo-part{cursor:pointer}
+@media (hover:hover){button.mo-part:hover .mo-part-n b{text-decoration:underline;text-underline-offset:3px}}
+.mo-parts .mo-chg{min-width:0}
+.mo-part-n{min-width:0;overflow-wrap:anywhere}
+.mo-part-n b{font-weight:600}
+.mo-part-s{margin-left:8px;font-size:14px;color:var(--muted)}
+button.mo-part .mo-part-v{width:8px;height:8px;margin:-4px 2px 0 3px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg)}
+button.mo-part[aria-expanded="true"] .mo-part-v{margin-top:4px;transform:rotate(225deg)}
+.mo-part-bar{grid-column:1/-1;height:8px;border-radius:4px;background:var(--band);overflow:hidden}
+.mo-part-bar i{display:block;height:100%;border-radius:4px;background:var(--m-cash)}
+.mo-part-in{margin:0 0 12px;padding-left:14px;border-left:2px solid var(--line-strong)}
+.mo-part-in[hidden]{display:none}
+.mo-part-in li{min-height:44px;padding:4px 0}
+.mo-part-in .mo-num{font-weight:500}
+@media (max-width:560px){.mo-part,.mo-part-in li{grid-template-columns:minmax(0,1fr) auto minmax(76px,auto) 14px;gap:8px}.mo-part-s{margin-left:6px}}
 .mo-li-name{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;overflow-wrap:anywhere}
 .mo-sub-t{font-size:13px}
 .mo-chg{min-width:84px;display:flex;justify-content:flex-end}

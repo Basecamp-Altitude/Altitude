@@ -258,14 +258,12 @@ test('property bar', () => {
 });
 
 test('what net worth is made of', () => {
-  const h = C.mix({ groups: { cash: 1000000, investments: 3000000, cpf: 2000000 }, property: 3000000, reserved: 1000000, liquid: 6000000 });
-  assert.deepEqual([...h.matchAll(/mc-lg-name">([^<]+)<\/span><span class="mc-lg-val">([^<]+)<\/span><span class="mc-lg-pct">([^<]+)</g)].map((m) => m.slice(1)),
-    [['Cash savings', '$10,000', '10%'], ['Investments', '$30,000', '30%'], ['CPF', '$20,000', '20%'], ['Set aside for property', '$10,000', '10%'], ['Home', '$30,000', '30%']]);
-  assert.deepEqual([...h.matchAll(/mc-mix-v" width="([\d.]+)%/g)].map((m) => +m[1]), [10, 30, 20, 10, 30]);
-  assert.ok(!C.mix({ groups: { cash: 100, investments: 0, cpf: 0 }, property: 0 }).match(/Home|CPF|Investments/));
-  const neg = C.mix({ groups: { cash: -100, investments: 0, cpf: 0 }, property: 500 });   // a part below zero has no share of a whole
-  assert.ok(!neg.includes('mc-mix-bar') && neg.includes('Home') && !bad.test(neg));
-  for (const x of [undefined, null, {}, { groups: { cash: NaN }, property: 'x' }, { groups: 5, liquid: 100 }]) assert.ok(!bad.test(C.mix(x)) && C.mix(x).includes('<li>'));
+  const p = C.parts({ groups: { cash: 1000000, investments: 3000000, cpf: 2000000 }, property: 3000000, reserved: 1000000, liquid: 6000000 });
+  assert.deepEqual(p.map((x) => [x.key, x.label, x.v, x.share, x.width]), [['cash', 'Cash savings', 1000000, '10%', 10], ['investments', 'Investments', 3000000, '30%', 30], ['cpf', 'CPF', 2000000, '20%', 20], ['reserved', 'Set aside for property', 1000000, '10%', 10], ['property', 'Home', 3000000, '30%', 30]]);
+  assert.deepEqual(C.parts({ groups: { cash: 100, investments: 0, cpf: 0 }, property: 0 }).map((x) => x.share), ['100%', '', '', '', '']);
+  assert.equal(C.parts({ groups: { cash: 1, investments: 1000, cpf: 0 } })[0].share, '<1%');
+  assert.ok(C.parts({ groups: { cash: -100, investments: 0, cpf: 0 }, property: 500 }).every((x) => x.share === '' && x.width === 0));   // a part below zero has no share of a whole
+  for (const x of [undefined, null, {}, { groups: { cash: NaN }, property: 'x' }, { groups: 5, liquid: 100 }]) assert.ok(C.parts(x).every((q) => Number.isFinite(q.v) && Number.isFinite(q.width)));
 });
 
 test('tables', () => {

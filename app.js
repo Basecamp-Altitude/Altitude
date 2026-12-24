@@ -203,20 +203,20 @@ function renderHead(){
   $('eyebrow').textContent = eyebrowFor(evs);
   $('journeyBar').hidden = $('headText').hidden = mo;
   $('chartH').textContent = V.chart;
-  const sub = $('subtitle'); sub.textContent = m.subtitle || ''; sub.hidden = !m.subtitle;
+  const sub = $('subtitle'); sub.textContent = m.subtitle || ''; sub.hidden = mo || !m.subtitle;
   $('btnAdd').hidden = mo || !state.canEdit; $('btnMeta').hidden = mo || !state.canEdit;
   $('btnSettings').hidden = !state.db; renderSyncChip();
   if (window.AltitudeMoneyUI) window.AltitudeMoneyUI.head(mo);
-  const box = $('summary'); box.replaceChildren();
+  const box = $('summary'); box.replaceChildren(); $('keyBtn').hidden = !evs.length;
   if (mo || !state.loaded || !evs.length) { box.hidden = true; return; }
   box.hidden = false;
-  const chip = (cls, ic, txt) => h('span', {class:'chip' + (cls ? ' ' + cls : '')}, ic ? icon(ic, 16) : null, txt);
+  const chip = (cls, ic, ...txt) => h('span', {class:'chip' + (cls ? ' ' + cls : '')}, ic ? icon(ic, 16) : null, ...txt);
   const count = t => evs.filter(e => e.type === t).length;
   if (state.view === 'both') {
     const nc = evs.filter(e => e.track === 'career').length;
     box.append(chip('', 'briefcase', nc + ' career'), chip('', 'sun', (evs.length - nc) + ' life'));
   } else {
-    box.append(chip('', null, evs.length + (evs.length === 1 ? ' moment' : ' moments')));
+    box.append(chip('', null, evs.length + (evs.length === 1 ? ' moment' : ' moments'), h('span', {class:'since'}, 'since ' + parse(evs[0].date).y)));
     V.chips.forEach(([t, one, many, ic]) => { const n = count(t); if (n) box.append(chip('', ic, n + ' ' + (n === 1 ? one : many))); });
   }
   const real = evs.filter(e => !isPlanned(e)), np = evs.length - real.length;
@@ -592,9 +592,12 @@ function renderList(){
   $('listSec').hidden = !state.loaded || !all.length;
   $('listH').textContent = state.filter ? TYPES[state.filter].label + ' moments' : 'All moments';
   if (!evs.length) ol.append(h('li', {class:'muted'}, 'No moments of this type yet.'));
-  evs.forEach(e => {
-    const t = TYPES[e.type] || TYPES.win, dir = dirOf(e.score);
-    ol.append(h('li', null, h('button', {class:'row', type:'button', 'aria-current': e.id === state.selId ? 'true' : null, onclick:() => select(e.id, {reveal:true})},
+  /* newest first, under its year; what is planned comes before all of them */
+  let label = '', into = null;
+  evs.slice().reverse().forEach(e => {
+    const t = TYPES[e.type] || TYPES.win, dir = dirOf(e.score), y = isPlanned(e) ? 'Next' : String(parse(e.date).y);
+    if (y !== label) { label = y; into = h('ol'); ol.append(h('li', {class:'yr'}, h('h3', null, y), into)); }
+    into.append(h('li', null, h('button', {class:'row', type:'button', 'aria-current': e.id === state.selId ? 'true' : null, onclick:() => select(e.id, {reveal:true})},
       h('span', {class:'mini ' + dir}, icon(t.icon, 16)),
       h('span', {class:'when'}, fmtDate(e.date)),
       h('span', {class:'what'}, h('span', {'data-when':fmtDate(e.date)}, e.title),
@@ -1441,8 +1444,7 @@ function bind(){
   $('pPreview').addEventListener('error', () => { if ($('pPreview').getAttribute('src')) { $('pPreview').hidden = true; $('pMiss').hidden = false; } });
   $('edTrackField').addEventListener('change', ev => { if (ev.target.name === 'etrack') { const cur = document.querySelector('input[name=etype]:checked'); ed.track = ev.target.value; buildTypeGrid(ed.track, cur ? cur.value : null); } });
   $('edMonth').addEventListener('change', updateFuture); $('edYear').addEventListener('input', updateFuture);
-  const kb = $('keyBox'); let wide = window.innerWidth > 760; kb.open = wide;
-  window.addEventListener('resize', () => { const w = window.innerWidth > 760; if (w !== wide) { wide = w; kb.open = w; } });
+  $('keyBtn').addEventListener('click', () => { const open = $('keyBox').hidden; $('keyBox').hidden = !open; $('keyBtn').setAttribute('aria-expanded', String(open)); });
   $('edForm').addEventListener('submit', saveEvent);
   $('edClose').addEventListener('click', closeEditor);
   $('edCancel').addEventListener('click', closeEditor);

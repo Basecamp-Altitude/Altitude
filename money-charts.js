@@ -2,7 +2,7 @@
  * docs/money-ui.md. Every function is pure: data in, SVG or HTML text out. Nothing here reads the page, storage or a clock.
  *
  *   overview({history, width, compare}) -> {svg, legend, W, H, months, gap, notes}   W may be more than width: the page scrolls it
- *   mix({groups:{cash, investments, cpf}, reserved, property})                            -> html
+ *   parts({groups:{cash, investments, cpf}, reserved, property})                          -> [{key, label, v, share, width}]
  *   propertyBar({paidCash, paidCpf, setAside, loan, price})     -> html
  *   salary({earnings, width, selected})                          -> {svg, W, H, years}   each bar is a button with data-year
  *   shared({kind, ...index series, width})                       -> {svg}   index numbers and percentages only
@@ -354,21 +354,19 @@
     return shareBar(parts, whole, 'Share of the price: ');
   }
 
-  /* What net worth is made of: a row for each part with its own bar, so there are no shades to match.
-   * A part below zero has no share, so there are rows without bars then. */
-  function mix(o) {
+  /* What net worth is made of: each part with its amount, its share as words and as a number for its bar.
+   * A part below zero has no share, so then no part has one. */
+  function parts(o) {
     o = o || {};
     var g = o.groups && typeof o.groups === 'object' ? o.groups : null, val = function (v) { return fin(v) ? v : 0; };
-    var parts = (g ? [['Cash savings', g.cash], ['Investments', g.investments], ['CPF', g.cpf]] : [['Savings and investments', o.liquid]])
-      .concat([['Set aside for property', o.reserved], ['Home', o.property]]).map(function (q) { return { label: q[0], v: val(q[1]) }; });
-    var some = parts.filter(function (p) { return p.v !== 0; });
-    if (!some.length) some = parts.slice(0, 1);
-    var sum = some.reduce(function (s, p) { return s + p.v; }, 0), ok = sum > 0 && some.every(function (p) { return p.v >= 0; });
-    var whole = ok ? to100(some.map(function (p) { return pct(p.v, sum); })) : [];
-    return '<ul class="mc-mix">' + some.map(function (p, i) {
-      return '<li><span class="mc-lg-name">' + esc(p.label) + '</span><span class="mc-lg-val">' + esc(money(p.v)) + '</span>' +
-        (ok ? '<span class="mc-lg-pct">' + esc(p.v > 0 && whole[i] === 0 ? '<1%' : whole[i] + '%') + '</span><svg class="mc-mix-bar" width="100%" height="8" aria-hidden="true"><rect class="mc-mix-t" width="100%" height="8" rx="4"/><rect class="mc-mix-v" width="' + N(Math.max(1, p.v / sum * 100)) + '%" height="8" rx="4"/></svg>' : '') + '</li>';
-    }).join('') + '</ul>';
+    var all = (g ? [['cash', 'Cash savings', g.cash], ['investments', 'Investments', g.investments], ['cpf', 'CPF', g.cpf]] : [['liquid', 'Savings and investments', o.liquid]])
+      .concat([['reserved', 'Set aside for property', o.reserved], ['property', 'Home', o.property]]).map(function (q) { return { key: q[0], label: q[1], v: val(q[2]), share: '', width: 0 }; });
+    var some = all.filter(function (p) { return p.v !== 0; });
+    var sum = some.reduce(function (s, p) { return s + p.v; }, 0);
+    if (!(sum > 0) || some.some(function (p) { return p.v < 0; })) return all;
+    var whole = to100(some.map(function (p) { return pct(p.v, sum); }));
+    some.forEach(function (p, i) { p.share = whole[i] === 0 ? '<1%' : whole[i] + '%'; p.width = Math.max(1, Math.round(p.v / sum * 1000) / 10); });
+    return all;
   }
 
   function shareBar(parts, whole, intro) {
@@ -818,5 +816,5 @@
     };
   }
 
-  return { overview: overview, mix: mix, propertyBar: propertyBar, salary: salary, shared: shared, table: table, money: money, attachReadout: attachReadout, esc: esc, niceTicks: niceTicks };
+  return { overview: overview, parts: parts, propertyBar: propertyBar, salary: salary, shared: shared, table: table, money: money, attachReadout: attachReadout, esc: esc, niceTicks: niceTicks };
 });

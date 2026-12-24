@@ -110,9 +110,9 @@ export async function downloadText(download) {
   return fs.readFileSync(await download.path(), 'utf8');
 }
 
-/** Make the legend usable on narrow screens, where the Key panel starts closed. */
+/** Open the key: it starts closed. */
 export async function openKey(page) {
-  if (!(await page.locator('#keyBox').evaluate(d => d.open))) await page.locator('#keyLbl').click();
+  if (await page.locator('#keyBox').isHidden()) await page.locator('#keyBtn').click();
 }
 
 /** A real small JPEG, drawn in the browser. Returns a Buffer. */

@@ -91,17 +91,17 @@ test.describe('key filter', () => {
     await openKey(page);
     const promo = page.locator('#legend').getByRole('button', { name: 'Promotion', exact: true });
     await expect(promo).toHaveAttribute('aria-pressed', 'false');
-    await expect(page.locator('#list li')).toHaveCount(CAREER);
+    await expect(page.locator('#list .row')).toHaveCount(CAREER);
     await promo.click();
     await expect(promo).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('.mk.dim')).toHaveCount(CAREER - 2);
-    await expect(page.locator('#list li')).toHaveCount(2);
+    await expect(page.locator('#list .row')).toHaveCount(2);
     await expect(page.locator('#listH')).toHaveText('Promotion moments');
     await expect(page.locator('#list')).toContainText('Promoted to Manager');
     await expect(page.locator('#list')).not.toContainText('Joined as Analyst');
     await page.locator('#legend').getByRole('button', { name: 'Show all' }).click();
     await expect(page.locator('.mk.dim')).toHaveCount(0);
-    await expect(page.locator('#list li')).toHaveCount(CAREER);
+    await expect(page.locator('#list .row')).toHaveCount(CAREER);
     await expect(page.locator('#listH')).toHaveText('All moments');
   });
 });
@@ -124,4 +124,26 @@ test.describe('phone layout', () => {
       expect(box.moved).toBe(true);
     }
   });
+});
+
+test('the whole chart fits one screen, with the key behind a button', async ({ page }) => {
+  for (const [width, height] of [[1180, 820], [390, 844]]) {
+    await page.setViewportSize({ width, height }); await openApp(page, '#career');
+    await page.evaluate(() => { document.getElementById('banner').hidden = true; });                 // the note about example moments
+    expect((await page.locator('.chart-card').boundingBox()).y).toBeLessThan(270);
+    expect(await page.locator('.chart-card').evaluate(e => e.getBoundingClientRect().bottom)).toBeLessThan(height);
+    expect(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  const key = page.locator('#keyBtn'); await expect(key).toHaveAttribute('aria-expanded', 'false'); await expect(page.locator('#legend')).toBeHidden();
+  await key.click(); await expect(page.locator('#legend')).toBeVisible();
+  await page.locator('#legend').getByRole('button', { name: 'Promotion', exact: true }).click();
+  await key.click(); await expect(page.locator('#legend')).toBeHidden(); await expect(key).toHaveText('Key · Promotion only');   // a filter in use is never hidden
+});
+test('all moments: planned first, then the newest, each under its year', async ({ page }) => {
+  await openApp(page, '#career');
+  const years = await page.locator('#list .yr h3').allTextContents(), dates = await page.locator('#list .yr').evaluateAll(l => l.map(y => [y.querySelector('h3').textContent, [...y.querySelectorAll('.when')].map(w => w.textContent)]));
+  expect(years[0]).toBe('Next'); expect(years.slice(1)).toEqual([...years.slice(1)].sort().reverse()); expect(new Set(years).size).toBe(years.length);
+  dates.slice(1).forEach(([y, w]) => w.forEach(d => expect(d).toContain(y)));
+  await expect(page.locator('#list .row').last()).toContainText('Joined as Analyst');
+  await page.locator('#list .row').last().click(); await expect(page.locator('#detail')).toContainText('Joined as Analyst');
 });

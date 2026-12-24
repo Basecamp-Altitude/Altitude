@@ -1,4 +1,4 @@
-import { test, expect, openApp } from './fixtures.mjs';
+import { test, expect, openApp, openKey } from './fixtures.mjs';
 
 // The time axis is piecewise linear (layoutAxis in app.js). These tests check properties, not exact pixels:
 // every marker lies inside its year column, past moments are left of Today and planned ones right of it,
@@ -82,7 +82,7 @@ test.describe('crowded year', () => {
   test('filter dimming still works on a crowded chart', async ({ page, isMobile }) => {
     await openApp(page);
     if (isMobile) await page.locator('#keyLbl').click();
-    await page.locator('#legend').getByRole('button', { name: 'Promotion', exact: true }).click();
+    await openKey(page); await page.locator('#legend').getByRole('button', { name: 'Promotion', exact: true }).click();
     await expect(page.locator('.mk.dim')).toHaveCount(40);
     await page.locator('#legend').getByRole('button', { name: 'Show all' }).click();
     await expect(page.locator('.mk.dim')).toHaveCount(0);

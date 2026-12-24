@@ -76,7 +76,21 @@ button,input,select,textarea{font:inherit;color:inherit}
 .topbar .chip-hit{margin:0;padding:0 8px}
 .topbar .chip{background:transparent;border-color:transparent;padding:4px 6px;color:var(--muted)}
 .subbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
-.title-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 12px}
+.title-row{display:flex;align-items:baseline;gap:0 6px;min-width:0}
+/* the title, the counts and the key in one line; without the room, the counts get a line of their own */
+.headline{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 14px;align-items:center}
+.headline .chips{grid-column:1/-1;grid-row:2;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:2px 0}
+.headline .chips::-webkit-scrollbar{display:none}
+.headline .chip{flex:none}
+.headline .since{margin-left:-2px}
+@media (min-width:561px) and (max-width:999px){.headline .chips{flex-wrap:wrap}}
+@media (min-width:1000px){
+  .headline{grid-template-columns:auto minmax(0,1fr) auto}
+  .headline .chips{grid-column:2;grid-row:1;gap:5px}.headline .chip{padding:4px 8px 4px 7px;gap:5px}
+  .headline .title-row{max-width:420px}
+  .headline .since{display:none}   /* the strip under the chart shows the first year */
+}
+#btnAdd .n{display:none}
 @media (max-width:760px){
   .topbar{gap:12px}.areas{gap:12px}.brand span{display:none}.tbtn{padding:0}
   .tbtn span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
@@ -85,15 +99,14 @@ button,input,select,textarea{font:inherit;color:inherit}
   .topbar .chip-hit[data-s="synced"] #syncChipText,.topbar .chip-hit[data-s="busy"] #syncChipText,.topbar .chip-hit[data-s="local"] #syncChipText{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
   .topbar .chip-hit{min-width:32px;justify-content:center;padding:0}.topbar .chip{gap:0;padding:4px}
   .subbar .tabs,.subbar>.btn{display:flex;width:100%;justify-content:center}.subbar .tab{flex:1 1 auto;justify-content:center}
+  #journeyBar{flex-wrap:nowrap;gap:8px}#journeyBar .tabs{flex:1 1 auto;width:auto}#journeyBar .tab{padding:0 8px}#btnAdd{flex:none;width:auto}
+  #btnAdd .w{display:none}#btnAdd .n{display:inline}
 }
 @media (max-width:360px){.brand{display:none}.tbtn{min-width:40px}}
-.head-text{display:flex;flex-direction:column;gap:2px;min-width:0}
-.eyebrow{font:400 14px var(--font-body);color:var(--muted)}
-h1{font:700 clamp(30px,5vw,42px)/1.1 var(--font-display);letter-spacing:-.01em;text-wrap:balance}
+h1{font:700 26px/1.15 var(--font-display);letter-spacing:-.01em;text-wrap:balance}
 .sub{font-size:17px;color:var(--muted);max-width:60ch;text-wrap:pretty}
 .head-actions{display:flex;flex-wrap:wrap;gap:8px}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
-@media (max-width:760px){.chips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}.chip{flex:none}}
 .tabs{display:inline-flex;gap:2px;padding:3px;border-radius:12px;background:var(--seg);max-width:100%}
 .tab{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;border:0;border-radius:9px;background:transparent;color:var(--muted);font:500 15px var(--font-body);cursor:pointer;white-space:nowrap}
 .tab:hover{color:var(--ink)}
@@ -130,11 +143,11 @@ button.lg{border:0;background:transparent;color:inherit;font:inherit;cursor:poin
 button.lg:hover{background:var(--band);color:var(--ink)}
 button.lg[aria-pressed="true"]{background:var(--up-soft);color:var(--ink);font-weight:600}
 button.lg.clear{padding:3px 12px;border:1px solid var(--line-strong);color:var(--ink)}
-.key summary{list-style:none;cursor:pointer;display:none;align-items:center;gap:8px;min-height:44px;padding:0 14px;border:1px solid var(--line-strong);border-radius:999px;font-size:14px;margin-bottom:12px;background:var(--surface);width:max-content;max-width:100%}
-.key summary::-webkit-details-marker{display:none}
-.key summary::after{content:"\25BE";font-size:11px}
-.key[open] summary::after{content:"\25B4"}
-@media (max-width:760px){.key summary{display:inline-flex}}
+.key-btn{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border:1px solid var(--line-strong);border-radius:999px;font-size:14px;color:var(--ink);background:var(--surface);cursor:pointer;white-space:nowrap}
+.key-btn[hidden]{display:none}
+.key-btn:hover{border-color:var(--ink)}
+.key-btn::after{content:"\25BE";font-size:11px}
+.key-btn[aria-expanded="true"]::after{content:"\25B4"}
 .lg-ico{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--flat);color:var(--mk-ink)}
 .lg-sep{width:1px;height:20px;background:var(--line-strong)}
 .lg-br{flex:0 0 100%;height:0}
@@ -253,6 +266,11 @@ button.lg.clear{padding:3px 12px;border:1px solid var(--line-strong);color:var(-
 .sec{display:flex;flex-direction:column;gap:12px}
 .sec h2{font:700 20px/1.2 var(--font-display)}
 .list{list-style:none;padding:0;display:flex;flex-direction:column}
+.yr{display:grid;grid-template-columns:86px minmax(0,1fr);padding:6px 0;border-top:1px solid var(--line-strong)}
+.yr h3{font:700 17px/1.2 var(--font-display);padding:16px 0 0 10px}
+.yr ol{list-style:none;padding:0;min-width:0}
+.yr .row{border-bottom:0}
+@media (max-width:520px){.yr{grid-template-columns:52px minmax(0,1fr)}.yr h3{font-size:15px;padding-left:2px}}
 .row{display:grid;grid-template-columns:34px 76px minmax(0,1fr) auto;gap:12px;align-items:center;width:100%;min-height:52px;padding:8px 10px;border:0;border-bottom:1px solid var(--line);background:transparent;text-align:left;cursor:pointer;border-radius:8px}
 .row:hover{background:var(--band)}
 .row[aria-current="true"]{background:var(--up-soft)}
@@ -431,14 +449,15 @@ input[type=file]{font-size:14px}
     </div>
     <div class="subbar" id="journeyBar">
       <div class="tabs" id="tabs" role="tablist" aria-label="Choose a view"></div>
-      <button type="button" class="btn primary" id="btnAdd" hidden>Add moment</button>
+      <button type="button" class="btn primary" id="btnAdd" aria-label="Add moment" hidden><span class="w">Add moment</span><span class="n">+ Add</span></button>
     </div>
-    <div class="head-text" id="headText">
-      <div class="eyebrow" id="eyebrow">Career journey</div>
-      <div class="title-row"><h1 id="title">My journey</h1><button type="button" class="btn small quiet" id="btnMeta" hidden>Edit title</button></div>
-      <p class="sub" id="subtitle" hidden></p>
+    <div class="headline" id="headText">
+      <p class="sr-only" id="eyebrow">Career journey</p>
+      <div class="title-row"><h1 id="title">My journey</h1><button type="button" class="btn small quiet" id="btnMeta" aria-label="Edit title" hidden>Edit</button></div>
+      <div class="chips" id="summary" hidden></div>
+      <button type="button" class="key-btn" id="keyBtn" aria-expanded="false" aria-controls="keyBox"><span id="keyLbl">Key</span></button>
     </div>
-    <div class="chips" id="summary" hidden></div>
+    <p class="sub" id="subtitle" hidden></p>
   </header>
 
   <div class="banner" id="banner" hidden></div>
@@ -447,7 +466,7 @@ input[type=file]{font-size:14px}
 
   <section aria-labelledby="chartH">
     <h2 class="sr-only" id="chartH">Lifeline chart</h2>
-    <details class="key" id="keyBox" open><summary><span id="keyLbl">Key</span></summary><div class="legend" id="legend"></div></details>
+    <div id="keyBox" hidden><div class="legend" id="legend"></div></div>
     <div class="card chart-card">
       <div class="chart-scroll" id="chartScroll"><div id="chart"></div></div>
       <div class="chart-pin" id="chartPin" aria-hidden="true"></div>
